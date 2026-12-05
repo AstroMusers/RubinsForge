@@ -19,7 +19,8 @@ import random
 from ..satellites import starlink_sat
 import lumos.plot
 import lumos.brdf.library
-from satellite_photometry import calculate_observer_brightness
+from satellite_photometry import calculate_observer_brightness, guarded_callback
+from trail_recording import record_radec_trail, topocentric_altaz, within_observer_range
 
 logger = logging.getLogger(__name__)
 
@@ -27,48 +28,32 @@ logger = logging.getLogger(__name__)
 
     
 def brightness_calculation(rubinobs_astr, ti, sun, s, f, sat_al, sat_az, sat_hght):  
-    start = time.time()
-    max_duration = 60
-    status = False
-    while (((time.time() - start) % 60) < max_duration) & (status == False):
-        result = calculate_observer_brightness(
+    return guarded_callback(
+        lambda: calculate_observer_brightness(
             rubinobs_astr, ti, sun, sat_al[s:f], sat_az[s:f], sat_hght[s:f],
             surfaces=starlink_sat.SURFACES_LAB_BRDFS,
             intensity_calculator=lumos.calculator.get_intensity_observer_frame,
             magnitude_converter=lumos.conversions.intensity_to_ab_mag,
-        )
-        status = True
-        return result
-    else:
-        return None
+        ),
+        clock=lambda: time.time(),
+    )
     
 def point_brightness_calculation(rubinobs_astr, ti, sun, al, az, height):  
-    start = time.time()
-    max_duration = 60
-    status = False
-    while (((time.time() - start) % 60) < max_duration) & (status == False):
+    def calculate():
         intensity, ab_magnitude = calculate_observer_brightness(
             rubinobs_astr, ti, sun, al, az, height,
             surfaces=starlink_sat.SURFACES_LAB_BRDFS,
             intensity_calculator=lumos.calculator.get_intensity_observer_frame,
             magnitude_converter=lumos.conversions.intensity_to_ab_mag,
         )
-        status = True
         return intensity[0][0], ab_magnitude[0][0]
-    else:
-        return None 
+    return guarded_callback(calculate, clock=lambda: time.time())
 
 
 def trail_event(starlink, rubin_obs, ti, sat_t, sat_al, sat_az, sat_hght):
-    start = time.time()
-    max_duration = 60
-    status = False
-    while (((time.time() - start) % 60) < max_duration) & (status == False):
-        difference = starlink - rubin_obs
-        topocentric = difference.at(ti)
-        # satra, satdec, distance = topocentric.radec() # ICRF ("J2000")
-        satal, sataz, sat_height = topocentric.altaz()
-        if (sat_height.to(u.km).value < 2000):
+    def calculate():
+        topocentric, satal, sataz, sat_height = topocentric_altaz(starlink, rubin_obs, ti)
+        if within_observer_range(sat_height):
             # sat_ra.append(satra.hours)
             # sat_dec.append(satdec.degrees)
             # sat_dist.append(distance.to(u.m).value)
@@ -80,46 +65,14 @@ def trail_event(starlink, rubin_obs, ti, sat_t, sat_al, sat_az, sat_hght):
             # diff = ti.astimezone(zone) - midnight.astimezone(zone)
             # sat_t.append(diff.total_seconds() / 3600)
             sat_t.append(ti)
-            status = True
             return topocentric
-        else:
-            status = True
-            return None
-
-def record_radec_trail(
-    starlink, rubin_obs, ti, midnight, zone, sat_ra, sat_dec, sat_dist, sat_t,
-    sat_al, sat_az, sat_hght, *, time_objects=False,
-):
-    """Record range-selected trails with elapsed hours or original time objects."""
-    topocentric = (starlink - rubin_obs).at(ti)
-    right_ascension, declination, distance = topocentric.radec()
-    if not distance.to(u.km).value < 2000:
         return None
-    sat_ra.append(right_ascension.hours)
-    sat_dec.append(declination.degrees)
-    sat_dist.append(distance.to(u.m).value)
-    altitude, azimuth, height = topocentric.altaz()
-    sat_al.append(altitude.degrees)
-    sat_az.append(azimuth.degrees)
-    sat_hght.append(height.to(u.m).value)
-    if time_objects:
-        sat_t.append(ti)
-    else:
-        elapsed = ti.astimezone(zone) - midnight.astimezone(zone)
-        sat_t.append(elapsed.total_seconds() / 3600)
-    return topocentric
-
+    return guarded_callback(calculate, clock=lambda: time.time())
 
 def point_trail_event(starlink, rubin_obs, ti, return_type=None):
-    start = time.time()
-    max_duration = 60
-    status = False
-    while (((time.time() - start) % 60) < max_duration) & (status == False):
-        difference = starlink - rubin_obs
-        topocentric = difference.at(ti)
-        # satra, satdec, distance = topocentric.radec() # ICRF ("J2000")
-        satal, sataz, sat_height = topocentric.altaz()
-        if (sat_height.to(u.km).value < 2000):
+    def calculate():
+        topocentric, satal, sataz, sat_height = topocentric_altaz(starlink, rubin_obs, ti)
+        if within_observer_range(sat_height):
             # sat_ra.append(satra.hours)
             # sat_dec.append(satdec.degrees)
             # sat_dist.append(distance.to(u.m).value)
@@ -131,18 +84,12 @@ def point_trail_event(starlink, rubin_obs, ti, return_type=None):
             # # diff = ti.astimezone(zone) - midnight.astimezone(zone)
             # # sat_t.append(diff.total_seconds() / 3600)
             # t=ti
-            status = True
             return topocentric if return_type is None else (satal.degrees, sataz.degrees)
-        else:
-            status = True
-            return None
+        return None
+    return guarded_callback(calculate, clock=lambda: time.time())
         
 def target_check(target_apr, target_altaz, topocentric, separation, treshold):
-    start = time.time()
-    max_duration = 3
-    status = False
-    while (((time.time() - start) % 60) < max_duration) & (status == False):
-
+    def calculate(start):
         difference_angle = topocentric.separation_from(target_apr)
         separation.append(difference_angle.arcseconds())
 
@@ -153,11 +100,9 @@ def target_check(target_apr, target_altaz, topocentric, separation, treshold):
             logger.debug('Contamination difference angle  : %s', difference_angle.arcseconds())
             # L.append(f'Contamination difference angle  : {difference_angle.arcseconds()}')
             logger.debug('target check done %s seconds', (time.time() - start))
-            status = True
             return True
-        else:
-            status = True
-            return False
+        return False
+    return guarded_callback(calculate, clock=lambda: time.time(), max_duration=3, pass_start=True)
 
 
 def filter_targets(targets_altaz, topocentric, topocentric_pre, padding_treshold_arcsec = 30.0, *, previous_targets_altaz=None):

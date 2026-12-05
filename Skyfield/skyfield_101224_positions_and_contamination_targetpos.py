@@ -46,7 +46,7 @@ logging.basicConfig(filename=log_filename, level=logging.INFO,
                     format='%(asctime)s - %(levelname)s - %(message)s')
 
 # Redirect stdout and stderr to the log file
-from logging_stream import StreamToLogger
+from logging_stream import StreamToLogger, split_elapsed_seconds, format_wall_clock, format_utc_clock
 
 sys.stdout = StreamToLogger(logging.getLogger('STDOUT'), logging.INFO)
 sys.stderr = StreamToLogger(logging.getLogger('STDERR'), logging.ERROR)
@@ -275,7 +275,7 @@ while t00 < obs_end:
                             # L.append(f'Contaminated targets ra/dec : {ra_t*contamination_mask} , {dec_t*contamination_mask}')
                             # print(f'Contaminating satellite positions ra/dec : {ra_i*contamination_mask} , {dec_i*contamination_mask}')
                             # L.append(f'Contaminating satellite positions ra/dec : {ra_i*contamination_mask} , {dec_i*contamination_mask}')
-                            print('Check point cont : ',time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time()))) 
+                            print('Check point cont : ',format_utc_clock(time))
                             ax.scatter(satra.hours, satdec.degrees,  marker="o",s=300, edgecolor='red', facecolor='none') 
                     if len(separation) != 0 :      
                         total_closest_approach.append(np.min(separation))
@@ -352,7 +352,7 @@ while t00 < obs_end:
     position_hdu.header['EVENTS'] = event_counter
     position_hdu.header['TRAILCAN'] = trailcan_counter
     position_hdu.header['CONT'] = contamination_counter
-    position_hdu.header['CLOSESTD'] = np.min(daily_separation)
+    position_hdu.header['CLOSESTD'] = np.min(daily_separation) if daily_separation else None
 
     hdu.append(position_hdu)
 
@@ -390,10 +390,8 @@ while t00 < obs_end:
     end_time = time.time()
     total_seconds = end_time - start_time
     # Convert seconds to hours, minutes, and seconds
-    hours = int(total_seconds // 3600)
-    minutes = int((total_seconds % 3600) // 60)
-    seconds = total_seconds % 60
-    current_time = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time()))
+    hours, minutes, seconds = split_elapsed_seconds(total_seconds)
+    current_time = format_utc_clock(time)
     # Print the formatted runtime
     print(f"Current time: {current_time} Runtime: {hours}h {minutes}m {seconds:.2f}s , Day {d} completed.")
     L.append(f"\n Current time: {current_time} Runtime: {hours}h {minutes}m {seconds:.2f}s , Day {d} completed for {valid_starlink_counter} valid events")
@@ -612,9 +610,7 @@ end_time = time.time()
 total_seconds = end_time - start_time
 
 # Convert seconds to hours, minutes, and seconds
-hours = int(total_seconds // 3600)
-minutes = int((total_seconds % 3600) // 60)
-seconds = total_seconds % 60
+hours, minutes, seconds = split_elapsed_seconds(total_seconds)
 
 # Print the formatted runtime
 print(f"Runtime: {hours}h {minutes}m {seconds:.2f}s for {d} days and {np.sum(total_valid)} valid satellite events and {np.sum(total_event)} trail candidates.")
@@ -625,11 +621,9 @@ end_time = time.time()
 total_seconds = end_time - start_time
 
 # Convert seconds to hours, minutes, and seconds
-hours = int(total_seconds // 3600)
-minutes = int((total_seconds % 3600) // 60)
-seconds = total_seconds % 60
-current_time = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-starting_time = c.strftime("%Y-%m-%d %H:%M:%S")
+hours, minutes, seconds = split_elapsed_seconds(total_seconds)
+current_time = format_wall_clock(dt.datetime.now())
+starting_time = format_wall_clock(c)
 # Print the formatted runtime
 print(f"Start time: {starting_time} Current time: {current_time} Runtime: {hours}h {minutes}m {seconds:.2f}s , {d} days completed with {Nsats} satellites per day for {len(targets)} targets")
 L.append(f"\n Start time: {starting_time} Current time: {current_time} Runtime: {hours}h {minutes}m {seconds:.2f}s , {d} days completed with {Nsats} satellites per dayday for {len(targets)} targets")

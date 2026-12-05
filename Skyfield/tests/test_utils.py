@@ -19,7 +19,7 @@ import pandas as pd
 from pytz import timezone
 import pytest
 
-from logging_stream import StreamToLogger
+from logging_stream import StreamToLogger, format_wall_clock
 
 
 class FakeTime:
@@ -81,7 +81,7 @@ def utilities():
         'fits': fits, 'Table': Table, 'Column': Column, 'SkyCoord': SkyCoord, 'pd': pd,
         'Angle': lambda **kwargs: SimpleNamespace(**kwargs),
         'Star': lambda right_ascension, declination: SimpleNamespace(ra=right_ascension, dec=declination),
-        'StreamToLogger': StreamToLogger,
+        'StreamToLogger': StreamToLogger, 'format_wall_clock': format_wall_clock,
         'load': SimpleNamespace(
             timescale=Mock(return_value=SimpleNamespace(from_datetime=FakeTime)),
             tle_file=Mock(return_value=['synthetic satellite']),
@@ -503,6 +503,213 @@ def test_twilight_scheduler_clips_long_extensions_to_observation_bounds(twilight
     assert schedule[0][0][0] == start
 
 
+@pytest.mark.parametrize('instant', [
+    dt.datetime(2026, 11, 29, 1, 2, 3, 456789),
+    dt.datetime(2024, 2, 29, 23, 59, 59, tzinfo=dt.timezone.utc),
+    dt.datetime(2026, 7, 1, 12, 0, tzinfo=dt.timezone(dt.timedelta(hours=-4))),
+])
+def test_format_wall_clock_preserves_datetime_format(instant):
+    from logging_stream import format_wall_clock
+
+    assert format_wall_clock(instant) == instant.strftime('%Y-%m-%d %H:%M:%S')
+
+
+def test_format_utc_clock_preserves_call_order():
+    from unittest.mock import call
+    from logging_stream import format_utc_clock
+
+    clock = Mock()
+    clock.time.return_value = 1234567890.25
+    clock.gmtime.return_value = object()
+    clock.strftime.return_value = 'formatted UTC'
+    assert format_utc_clock(clock) == 'formatted UTC'
+    assert clock.method_calls == [call.time(), call.gmtime(1234567890.25),
+                                  call.strftime('%Y-%m-%d %H:%M:%S', clock.gmtime.return_value)]
+
+
+@pytest.mark.parametrize('name', [
+    'skyfield_sim.py', 'skyfield_sim_new.py',
+    'skyfield_sim_new _optimized.py', 'skyfield_sim_new _optimized_july.py',
+])
+def test_skyfield_scripts_reuse_utc_clock(name):
+    from unittest.mock import call
+    from logging_stream import format_utc_clock
+
+    source = Path(__file__).parents[1] / 'scripts' / name
+    print(f'Reading from {source}...')
+    tree = ast.parse(source.read_text(), filename=str(source))
+    imports = [node for node in tree.body if isinstance(node, ast.ImportFrom)
+               and node.module == 'logging_stream' and any(alias.name == 'format_utc_clock' for alias in node.names)]
+    clock = Mock()
+    clock.time.return_value = 1234567890.25
+    clock.gmtime.return_value = object()
+    clock.strftime.return_value = 'formatted UTC'
+    namespace = {'time': clock}
+    exec(compile(ast.Module(body=imports, type_ignores=[]), str(source), 'exec'), namespace)
+    assert namespace['format_utc_clock'] is format_utc_clock
+    shared = Mock(wraps=format_utc_clock)
+    namespace['format_utc_clock'] = shared
+    assignments = [node for node in ast.walk(tree) if isinstance(node, ast.Assign)
+                   and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
+                   and node.value.func.id == 'format_utc_clock']
+    assert len(assignments) == 1
+    exec(compile(ast.Module(body=assignments, type_ignores=[]), str(source), 'exec'), namespace)
+    assert namespace['current_time'] == 'formatted UTC'
+    shared.assert_called_once_with(clock)
+    assert clock.method_calls == [call.time(), call.gmtime(1234567890.25),
+                                  call.strftime('%Y-%m-%d %H:%M:%S', clock.gmtime.return_value)]
+
+
+def test_format_utc_clock_propagates_clock_error():
+    from logging_stream import format_utc_clock
+
+    clock = Mock()
+    clock.time.side_effect = RuntimeError('clock failed')
+    with pytest.raises(RuntimeError, match='clock failed'):
+        format_utc_clock(clock)
+    clock.gmtime.assert_not_called()
+    clock.strftime.assert_not_called()
+
+
+def test_format_wall_clock_calls_supplied_datetime():
+    from logging_stream import format_wall_clock
+
+    instant = Mock()
+    instant.strftime.return_value = 'formatted'
+    assert format_wall_clock(instant) == 'formatted'
+    instant.strftime.assert_called_once_with('%Y-%m-%d %H:%M:%S')
+
+
+@pytest.mark.parametrize('name', ['skyfield_sim.py', 'skyfield_sim_new.py'])
+def test_skyfield_scripts_reuse_wall_clock_format(name):
+    source = Path(__file__).parents[1] / 'scripts' / name
+    print(f'Reading from {source}...')
+    tree = ast.parse(source.read_text(), filename=str(source))
+    imports = [node for node in tree.body if isinstance(node, ast.ImportFrom)
+               and node.module == 'logging_stream' and any(alias.name == 'format_wall_clock' for alias in node.names)]
+    current = dt.datetime(2026, 11, 29, 12, 34, 56)
+    start = dt.datetime(2026, 11, 28, 23, 45, 1)
+    clock = Mock(return_value=current)
+    namespace = {'dt': SimpleNamespace(datetime=SimpleNamespace(now=clock)), 'now': start}
+    exec(compile(ast.Module(body=imports, type_ignores=[]), str(source), 'exec'), namespace)
+    assert namespace['format_wall_clock'] is format_wall_clock
+    shared = Mock(wraps=format_wall_clock)
+    namespace['format_wall_clock'] = shared
+    assignments = [node for node in tree.body if isinstance(node, ast.Assign)
+                   and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
+                   and node.value.func.id == 'format_wall_clock']
+    assert len(assignments) == 2
+    exec(compile(ast.Module(body=assignments, type_ignores=[]), str(source), 'exec'), namespace)
+    assert namespace['current_time'] == current.strftime('%Y-%m-%d %H:%M:%S')
+    assert namespace['starting_time'] == start.strftime('%Y-%m-%d %H:%M:%S')
+    assert shared.call_args_list == [((current,), {}), ((start,), {})]
+    clock.assert_called_once_with()
+
+
+def test_simplesat_keeps_raw_current_time_and_formats_start():
+    source = Path(__file__).parents[1] / 'skyfield_101224_positions_and_contamination_simplesat.py'
+    print(f'Reading from {source}...')
+    tree = ast.parse(source.read_text(), filename=str(source))
+    imports = [node for node in tree.body if isinstance(node, ast.ImportFrom)
+               and node.module == 'logging_stream' and any(alias.name == 'format_wall_clock' for alias in node.names)]
+    start = dt.datetime(2026, 11, 28, 23, 45, 1, tzinfo=dt.timezone.utc)
+    namespace = {'c': start, 'end_time': 12345.25}
+    exec(compile(ast.Module(body=imports, type_ignores=[]), str(source), 'exec'), namespace)
+    assert namespace['format_wall_clock'] is format_wall_clock
+    shared = Mock(wraps=format_wall_clock)
+    namespace['format_wall_clock'] = shared
+    assignments = [node for node in tree.body if isinstance(node, ast.Assign)
+                   and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                   and node.targets[0].id in ('current_time', 'starting_time')]
+    assert len(assignments) == 2
+    exec(compile(ast.Module(body=assignments, type_ignores=[]), str(source), 'exec'), namespace)
+    assert namespace['current_time'] == 12345.25
+    assert namespace['starting_time'] == start.strftime('%Y-%m-%d %H:%M:%S')
+    shared.assert_called_once_with(start)
+
+
+@pytest.mark.parametrize('total_seconds', [0, 60, 3600, -0.5, 59.999, 3601.5,
+                                           np.float32(3661.25), np.float64(-3661.25)])
+def test_split_elapsed_seconds_preserves_original_operations(total_seconds):
+    from logging_stream import split_elapsed_seconds
+
+    expected = (int(total_seconds // 3600), int((total_seconds % 3600) // 60), total_seconds % 60)
+    actual = split_elapsed_seconds(total_seconds)
+    assert actual == expected
+    assert [type(value) for value in actual] == [type(value) for value in expected]
+
+
+@pytest.mark.parametrize('total_seconds', [float('nan'), float('inf'), -float('inf')])
+def test_split_elapsed_seconds_preserves_invalid_scalar_errors(total_seconds):
+    from logging_stream import split_elapsed_seconds
+
+    with pytest.raises((ValueError, OverflowError)) as expected:
+        int(total_seconds // 3600)
+    with pytest.raises(type(expected.value)):
+        split_elapsed_seconds(total_seconds)
+
+
+def _assert_shared_utc_calls(tree, source, namespace, expected_count):
+    from unittest.mock import call
+    from logging_stream import format_utc_clock
+
+    assert namespace['format_utc_clock'] is format_utc_clock
+    clock = Mock()
+    clock.time.return_value = 1234567890.25
+    clock.gmtime.return_value = object()
+    clock.strftime.return_value = 'formatted UTC'
+    shared = Mock(wraps=format_utc_clock)
+    namespace.update(time=clock, format_utc_clock=shared)
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+             and isinstance(node.func, ast.Name) and node.func.id == 'format_utc_clock']
+    assert len(calls) == expected_count
+    for node in calls:
+        clock.reset_mock()
+        assert eval(compile(ast.Expression(body=node), str(source), 'eval'), namespace) == 'formatted UTC'
+        assert clock.method_calls == [call.time(), call.gmtime(1234567890.25),
+                                      call.strftime('%Y-%m-%d %H:%M:%S', clock.gmtime.return_value)]
+    assert shared.call_count == expected_count
+
+
+@pytest.mark.parametrize(('relative_path', 'call_count', 'utc_count'), [
+    ('scripts/skyfield_sim.py', 3, 1), ('scripts/skyfield_sim_new.py', 3, 1),
+    ('scripts/skyfield_sim_new _optimized.py', 1, 1), ('scripts/skyfield_sim_new _optimized_july.py', 1, 1),
+    ('skyfield_101224_positions_and_contamination.py', 3, 3),
+    ('skyfield_101224_positions_and_contamination_simplesat.py', 3, 2),
+    ('skyfield_231124_plots.py', 3, 2), ('skyfield_231124_satellite_positions_and_contamination.py', 3, 3),
+    ('skyfield_231124_satellite_positions_and_contamination_2.py', 3, 4),
+    ('skyfield_231124_satellite_positions_and_contamination_3.py', 3, 3),
+    ('targets_master.py', 1, 1), ('targets_random.py', 1, 1),
+])
+@pytest.mark.parametrize('total_seconds', [3661.25, np.float32(-.5)])
+def test_skyfield_scripts_reuse_elapsed_split(relative_path, call_count, utc_count, total_seconds):
+    from logging_stream import split_elapsed_seconds
+
+    source = Path(__file__).parents[1] / relative_path
+    print(f'Reading from {source}...')
+    tree = ast.parse(source.read_text(), filename=str(source))
+    imports = [node for node in tree.body if isinstance(node, ast.ImportFrom)
+               and node.module == 'logging_stream'
+               and any(alias.name == 'split_elapsed_seconds' for alias in node.names)]
+    namespace = {'total_seconds': total_seconds}
+    exec(compile(ast.Module(body=imports, type_ignores=[]), str(source), 'exec'), namespace)
+    assert namespace['split_elapsed_seconds'] is split_elapsed_seconds
+    shared = Mock(wraps=split_elapsed_seconds)
+    namespace['split_elapsed_seconds'] = shared
+    assignments = [node for node in ast.walk(tree) if isinstance(node, ast.Assign)
+                   and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
+                   and node.value.func.id == 'split_elapsed_seconds']
+    assert len(assignments) == call_count
+    expected = (int(total_seconds // 3600), int((total_seconds % 3600) // 60), total_seconds % 60)
+    for assignment in assignments:
+        exec(compile(ast.Module(body=[assignment], type_ignores=[]), str(source), 'exec'), namespace)
+        actual = tuple(namespace[key] for key in ('hours', 'minutes', 'seconds'))
+        assert actual == expected and [type(value) for value in actual] == [type(value) for value in expected]
+    assert shared.call_count == call_count
+    assert all(call.args == (total_seconds,) and not call.kwargs for call in shared.call_args_list)
+    _assert_shared_utc_calls(tree, source, namespace, utc_count)
+
+
 def test_logging_stream_preserves_complete_print_lines(utilities):
     logger = Mock()
     stream = utilities['StreamToLogger'](logger, 20)
@@ -564,6 +771,7 @@ def test_existing_utility_reexports_the_lightweight_logging_stream():
     exec(compile(ast.Module(body=imports, type_ignores=[]), str(path), 'exec'), namespace)
 
     assert namespace['StreamToLogger'] is StreamToLogger
+    assert namespace['format_wall_clock'] is format_wall_clock
 
 
 @pytest.mark.parametrize('path', sorted(
@@ -573,6 +781,8 @@ def test_existing_utility_reexports_the_lightweight_logging_stream():
     Path(__file__).parents[1] / 'skyfield_101224_positions_and_contamination_targetpos_funct.py',
 ], ids=lambda path: path.name)
 def test_historical_stream_imports_share_the_repaired_class(path):
+    from logging_stream import split_elapsed_seconds
+
     print(f'Reading from {path}...')
     tree = ast.parse(path.read_text())
     assert not any(isinstance(node, ast.ClassDef) and node.name == 'StreamToLogger' for node in tree.body)
@@ -582,6 +792,37 @@ def test_historical_stream_imports_share_the_repaired_class(path):
     exec(compile(ast.Module(body=imports, type_ignores=[]), str(path), 'exec'), namespace)
 
     assert namespace['StreamToLogger'] is StreamToLogger
+    assert namespace['split_elapsed_seconds'] is split_elapsed_seconds
+    assert namespace['format_wall_clock'] is format_wall_clock
+    shared = Mock(wraps=split_elapsed_seconds)
+    namespace['split_elapsed_seconds'] = shared
+    assignments = [node for node in ast.walk(tree) if isinstance(node, ast.Assign)
+                   and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
+                   and node.value.func.id == 'split_elapsed_seconds']
+    assert len(assignments) == 3
+    for total_seconds in (3661.25, np.float32(-.5)):
+        namespace['total_seconds'] = total_seconds
+        expected = (int(total_seconds // 3600), int((total_seconds % 3600) // 60), total_seconds % 60)
+        for assignment in assignments:
+            exec(compile(ast.Module(body=[assignment], type_ignores=[]), str(path), 'exec'), namespace)
+            actual = tuple(namespace[key] for key in ('hours', 'minutes', 'seconds'))
+            assert actual == expected and [type(value) for value in actual] == [type(value) for value in expected]
+    assert shared.call_count == 6
+    current = dt.datetime(2026, 11, 29, 12, 34, 56)
+    start = dt.datetime(2026, 11, 28, 23, 45, 1, tzinfo=dt.timezone.utc)
+    clock = Mock(return_value=current)
+    formatter = Mock(wraps=format_wall_clock)
+    namespace.update(dt=SimpleNamespace(datetime=SimpleNamespace(now=clock)), c=start, format_wall_clock=formatter)
+    timestamps = [node for node in tree.body if isinstance(node, ast.Assign)
+                  and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
+                  and node.value.func.id == 'format_wall_clock']
+    assert len(timestamps) == 2
+    exec(compile(ast.Module(body=timestamps, type_ignores=[]), str(path), 'exec'), namespace)
+    assert namespace['current_time'] == current.strftime('%Y-%m-%d %H:%M:%S')
+    assert namespace['starting_time'] == start.strftime('%Y-%m-%d %H:%M:%S')
+    assert formatter.call_args_list == [((current,), {}), ((start,), {})]
+    clock.assert_called_once_with()
+    _assert_shared_utc_calls(tree, path, namespace, 2 if path.name.endswith('_targetpos.py') else 1)
     logger = Mock()
     print('satellite', 42, file=namespace['StreamToLogger'](logger, 20))
     logger.log.assert_called_once_with(20, 'satellite 42')
@@ -791,6 +1032,8 @@ def test_visit_grouping_uses_the_declared_chile_timezone_and_keeps_target_metada
 
 def test_visit_fits_export_uses_the_shared_timezone_and_preserves_record_fields(utilities, tmp_path, visit_record):
     utilities['pathToFiles'] = str(tmp_path)
+    shared = Mock(wraps=format_wall_clock)
+    utilities['format_wall_clock'] = shared
     (tmp_path / 'twilight_visits').mkdir()
 
     filename = utilities['create_exposure_windows']([visit_record])
@@ -806,6 +1049,7 @@ def test_visit_fits_export_uses_the_shared_timezone_and_preserves_record_fields(
         assert table['target_ra'][0] == 13.0
         assert table['target_dec'][0] == -29.0
         assert table['five_sigma_depth'][0] == 24.0
+    shared.assert_called_once_with(visit_record['chile_time'])
 
 
 def test_visit_fits_export_creates_directory_and_names_full_unsorted_date_range(utilities, tmp_path, visit_record):

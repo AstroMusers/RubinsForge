@@ -24,6 +24,8 @@ from src.satellites.starlink_sat import *
 from src.utils.calculations import *
 from src.utils.plots import *
 from src.utils.utils import StreamToLogger, find_closest_TLE
+from logging_stream import format_utc_clock, format_wall_clock, split_elapsed_seconds
+from trail_recording import refracted_altaz
 import lumos.plot
 import lumos.brdf.library
 from astropy.wcs import WCS
@@ -141,6 +143,7 @@ total_trail_ti = []
 total_sat_alt_at_ti = []
 total_peak_intensity = []
 total_average_intensity = []
+processed_days = []
 t00 = obs_start
 
 hdu = fits.open(fit_filename, mode='update')
@@ -240,7 +243,7 @@ while t00 < obs_end:
                 for target in targets:
                     topocentric_t = rubinobs_astr.at(ti).observe(target)
                     appr = topocentric_t.apparent()
-                    alt_t, az_t, height = appr.altaz(temperature_C=12.0, pressure_mbar=750)
+                    alt_t, az_t, height = refracted_altaz(appr)
 
                     if alt_t.degrees > 30:
                         # ra, dec, dist = appr.radec()
@@ -335,12 +338,13 @@ while t00 < obs_end:
 
 
     print(f'Total skips for day {d} : {skips}')
-    print(f'Average target number in the sky for the day {d} : {np.mean(filtered_targets)}')
+    print(f'Average target number in the sky for the day {d} : {np.mean(filtered_targets) if filtered_targets else "unavailable (no target samples)"}')
     total_trail.append(trailcan_counter)
     total_valid.append(valid_starlink_counter)
     total_invalid.append(invalid_starlink_counter)
     total_contamination.append(contamination_counter)
     total_event.append(event_counter)
+    processed_days.append(t00 - obs_start)
 
     sat_astrpytime = [t.to_astropy() for t in sat_t]
     position_hdu = fits.BinTableHDU(Table(data=[sat_astrpytime, sat_ra, sat_dec, sat_dist, sat_az, sat_al, sat_hght], names=['Time', 'RA', 'Dec', 'Distance', 'Azimuth', 'Altitude', 'Height']))
@@ -350,7 +354,7 @@ while t00 < obs_end:
     position_hdu.header['EVENTS'] = event_counter
     position_hdu.header['TRAILCAN'] = trailcan_counter
     position_hdu.header['CONT'] = contamination_counter
-    position_hdu.header['CLOSESTD'] = np.min(daily_separation)
+    position_hdu.header['CLOSESTD'] = np.min(daily_separation) if daily_separation else None
     position_hdu.header['TLE'] = tle
 
     hdu.append(position_hdu)
@@ -390,10 +394,8 @@ while t00 < obs_end:
     end_time = time.time()
     total_seconds = end_time - start_time
     # Convert seconds to hours, minutes, and seconds
-    hours = int(total_seconds // 3600)
-    minutes = int((total_seconds % 3600) // 60)
-    seconds = total_seconds % 60
-    current_time = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time()))
+    hours, minutes, seconds = split_elapsed_seconds(total_seconds)
+    current_time = format_utc_clock(time)
     # Print the formatted runtime
     print(f"Current time: {current_time} Runtime: {hours}h {minutes}m {seconds:.2f}s , Day {d} completed.")
     L.append(f"\n Current time: {current_time} Runtime: {hours}h {minutes}m {seconds:.2f}s , Day {d} completed for {valid_starlink_counter} valid events")
@@ -417,7 +419,7 @@ L.append(f'\n ave mag. dim check:{ len(total_average_mag)}')
 L.append(f'\n sun alt at ti len cehck:{ len(total_sun_alt_at_ti)}')
 L.append(f'\n total ti len check:{ len(total_trail_ti)}')
 L.append(f'\n sat alt at ti len cehck:{ len(total_sat_alt_at_ti)}')
-L.append(f'\n Average magnitude of all trail candidate events{ np.mean(total_average_mag)}')
+L.append(f'\n Average magnitude of all trail candidate events: {np.mean(total_average_mag) if total_average_mag else "unavailable (no trail candidate magnitudes)"}')
 
 print(f'\n Total trail candidate events: { np.sum(total_trail)}')
 print(f'\n Validated Starlink observations :{  np.sum(total_valid)}')
@@ -428,12 +430,10 @@ print(f'\n ave mag. dim check:{ len(total_average_mag)}')
 print(f'\n sun alt at ti len cehck:{ len(total_sun_alt_at_ti)}')
 print(f'\n total ti len check:{ len(total_trail_ti)}')
 print(f'\n sat alt at ti len cehck:{ len(total_sat_alt_at_ti)}')
-print(f'\n Average magnitude of all trail candidate events{ np.mean(total_average_mag)}')
+print(f'\n Average magnitude of all trail candidate events: {np.mean(total_average_mag) if total_average_mag else "unavailable (no trail candidate magnitudes)"}')
 
 
-deltadays = int((t00 - obs_start))
-# Create an array of dates for each day in September (1 to 30)
-dates = [i for i in range(1,deltadays+1)]
+dates = np.asarray(processed_days)
 
 # Define variable 'a1' and 'a2' with random values for each day (for illustration)
 a1 = total_trail[0]  # Random data for demonstration
@@ -461,7 +461,6 @@ np.savetxt(pathToFiles + "/totalclosestapproach_logfile_for_" + str(day_month_i[
 
 
 # Set positions for each set of bars
-dates = np.array(dates) # Shift dates slightly right
 # Create the plot
 plt.figure(figsize=(20, 6))
 
@@ -472,9 +471,9 @@ plt.bar(dates, a1,  alpha=1.0,label='Trail Candidates', color='skyblue', edgecol
 plt.bar(dates, a3, alpha=1.0, label='Strong Lens Crossing', color='red', edgecolor='black')
 
 # Label the axes
-plt.xlabel('Days')
+plt.xlabel('Elapsed time since observation start [day]')
 plt.ylabel('Numbers')
-plt.yscale('log')
+plt.yscale('log' if all(series.size and np.all(series > 0) for series in (a1, a2, a3, a4)) else 'linear')
 # Title
 plt.title(f'Starlink Events between {obs_start.astimezone(zone)} - {obs_end.astimezone(zone)} at beginning of the month for {Nsats} Satellites per day' )
 # Add a legend
@@ -610,9 +609,7 @@ end_time = time.time()
 total_seconds = end_time - start_time
 
 # Convert seconds to hours, minutes, and seconds
-hours = int(total_seconds // 3600)
-minutes = int((total_seconds % 3600) // 60)
-seconds = total_seconds % 60
+hours, minutes, seconds = split_elapsed_seconds(total_seconds)
 
 # Print the formatted runtime
 print(f"Runtime: {hours}h {minutes}m {seconds:.2f}s for {d} days and {np.sum(total_valid)} valid satellite events and {np.sum(total_event)} trail candidates.")
@@ -623,11 +620,9 @@ end_time = time.time()
 total_seconds = end_time - start_time
 
 # Convert seconds to hours, minutes, and seconds
-hours = int(total_seconds // 3600)
-minutes = int((total_seconds % 3600) // 60)
-seconds = total_seconds % 60
-current_time = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-starting_time = now.strftime("%Y-%m-%d %H:%M:%S")
+hours, minutes, seconds = split_elapsed_seconds(total_seconds)
+current_time = format_wall_clock(dt.datetime.now())
+starting_time = format_wall_clock(now)
 # Print the formatted runtime
 print(f"Start time: {starting_time} Current time: {current_time} Runtime: {hours}h {minutes}m {seconds:.2f}s , {d} days completed with {Nsats} satellites per day for {len(targets)} targets")
 L.append(f"\n Start time: {starting_time} Current time: {current_time} Runtime: {hours}h {minutes}m {seconds:.2f}s , {d} days completed with {Nsats} satellites per dayday for {len(targets)} targets")

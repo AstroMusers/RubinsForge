@@ -10,6 +10,65 @@ from astropy import units
 import pytest
 
 
+@pytest.mark.parametrize(('kwargs', 'expected'), [
+    ({}, {'temperature_C': 12.0, 'pressure_mbar': 750}),
+    ({'temperature_C': -5., 'pressure_mbar': 810}, {'temperature_C': -5., 'pressure_mbar': 810}),
+])
+def test_refracted_altaz_preserves_arguments_and_result(kwargs, expected):
+    from trail_recording import refracted_altaz
+
+    result = (object(), object(), object())
+    apparent = SimpleNamespace(altaz=Mock(return_value=result))
+
+    assert refracted_altaz(apparent, **kwargs) is result
+    apparent.altaz.assert_called_once_with(**expected)
+
+
+@pytest.mark.parametrize(('temperature', 'pressure'), [(12., 750), (-5., 810), (12., 0)])
+def test_refracted_altaz_matches_real_skyfield(temperature, pressure):
+    import numpy as np
+    from skyfield.api import load, wgs84
+    from skyfield.positionlib import ICRF
+    from trail_recording import refracted_altaz
+
+    instant = load.timescale().utc(2026, 1, 1)
+    site = wgs84.latlon(-30, -70, elevation_m=2000)  # [m]
+    position = ICRF(np.array([1., 2., 3.]), t=instant, center=site)  # [AU]
+    expected = position.altaz(temperature_C=temperature, pressure_mbar=pressure)
+    actual = refracted_altaz(position, temperature_C=temperature, pressure_mbar=pressure)
+
+    for index, (value, reference) in enumerate(zip(actual, expected)):
+        np.testing.assert_array_equal(value.radians if index < 2 else value.au,
+                                      reference.radians if index < 2 else reference.au)
+
+
+@pytest.mark.parametrize('filename', ['skyfield_sim.py', 'skyfield_sim_new.py'])
+def test_simulation_refraction_reuses_shared_helper(filename):
+    import ast
+    from trail_recording import refracted_altaz
+
+    path = Path(__file__).parents[1] / 'scripts' / filename
+    print(f'Reading from {path}...')
+    tree = ast.parse(path.read_text())
+    shared_import, = [node for node in tree.body if isinstance(node, ast.ImportFrom)
+                      and node.module == 'trail_recording'
+                      and any(alias.name == 'refracted_altaz' for alias in node.names)]
+    assignment, = [node for node in ast.walk(tree) if isinstance(node, ast.Assign)
+                   and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
+                   and node.value.func.id == 'refracted_altaz']
+    namespace = {}
+    exec(compile(ast.Module(body=[shared_import], type_ignores=[]), str(path), 'exec'), namespace)
+    assert namespace['refracted_altaz'] is refracted_altaz
+    values = (object(), object(), object())
+    apparent = SimpleNamespace(altaz=Mock(return_value=values))
+    namespace['appr'] = apparent
+
+    exec(compile(ast.Module(body=[assignment], type_ignores=[]), str(path), 'exec'), namespace)
+
+    assert (namespace['alt_t'], namespace['az_t'], namespace['height']) == values
+    apparent.altaz.assert_called_once_with(temperature_C=12.0, pressure_mbar=750)
+
+
 @pytest.fixture
 def tracker_module():
     path = Path(__file__).parents[1] / 'src' / 'tracking' / 'target_tracker.py'
@@ -76,16 +135,31 @@ def moving_observer():
     return SimpleNamespace(at=Mock(side_effect=at))
 
 
-def test_exposure_cache_uses_each_timestamp_and_preserves_initial_target_order(tracker_module, location, moving_observer):
+def test_exposure_cache_uses_each_timestamp_and_preserves_initial_target_order(tracker_module, location, moving_observer, monkeypatch):
+    from trail_recording import apparent_target_altaz, refracted_altaz
+
+    namespace = tracker_module['TargetTracker'].calculate_targets_for_exposure.__globals__
+    assert namespace['apparent_target_altaz'] is apparent_target_altaz
+    assert namespace['refracted_altaz'] is refracted_altaz
+    shared = Mock(wraps=apparent_target_altaz)
+    refraction = Mock(wraps=refracted_altaz)
+    monkeypatch.setitem(namespace, 'apparent_target_altaz', shared)
+    monkeypatch.setitem(namespace, 'refracted_altaz', refraction)
     tracker = tracker_module['TargetTracker'](['up', 'down'], ['UP', 'DOWN'], moving_observer, location)
     first, second = ExposureInstant(0), ExposureInstant(10)
 
     selected = tracker.calculate_targets_for_exposure([first, second], moving_observer, timezone.utc)
 
     assert selected == ['up']
+    assert shared.call_args_list == [
+        ((moving_observer, 'up', first), {}), ((moving_observer, 'down', first), {}),
+    ]
     initial = tracker.get_targets_at_time(first)
     final = tracker.get_targets_at_time(second)
     assert initial is not final
+    assert refraction.call_args_list == [
+        ((initial['apparent_positions'][0],), {}), ((final['apparent_positions'][0],), {}),
+    ]
     for instant, entry, altitude, azimuth in [
         (first, initial, 35.0, 120.0), (second, final, 45.0, 130.0),
     ]:

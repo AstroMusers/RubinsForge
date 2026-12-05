@@ -1,6 +1,7 @@
 import numpy as np
 from astropy import units as u
 from astropy.coordinates import SkyCoord, EarthLocation
+from trail_recording import apparent_target_altaz, refracted_altaz
 import time
 
 class TargetTracker:
@@ -67,9 +68,7 @@ class TargetTracker:
 
         for target, name in zip(self.targets, self.names):
             # Check if target is above horizon at start of exposure
-            target_astrometric = observer.at(first_time).observe(target)
-            target_apparent = target_astrometric.apparent()
-            target_alt, target_az, target_distance = target_apparent.altaz()
+            _, _, target_alt, _, _ = apparent_target_altaz(observer, target, first_time)
             
             if target_alt.degrees > horizon_degrees:
                 targets_up.append(target)
@@ -81,7 +80,7 @@ class TargetTracker:
             rubin_at_time = observer.at(ti)
             topocentric_positions = [rubin_at_time.observe(target) for target in targets_up]
             apparent_positions = [topo.apparent() for topo in topocentric_positions]
-            alt_az_data = [pos.altaz(temperature_C=12.0, pressure_mbar=750) for pos in apparent_positions]
+            alt_az_data = [refracted_altaz(pos) for pos in apparent_positions]
             alt_t, az_t, height_t = zip(*alt_az_data) if alt_az_data else ([], [], [])
             skycoords = [
                 SkyCoord(

@@ -83,7 +83,7 @@ skyfield-brightness = "src.scripts.brightness_calculation:main"
 
 [tool.setuptools]
 package-dir = {"" = "."}
-py-modules = ["ra_formatting", "logging_stream", "satellite_photometry"]
+py-modules = ["ra_formatting", "logging_stream", "satellite_photometry", "starlink_models", "trail_recording"]
 
 [tool.setuptools.packages.find]
 where = ["."]

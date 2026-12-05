@@ -12,6 +12,7 @@ import datetime as dt
 from pytz import timezone
 from skyfield import almanac
 from skyfield.api import N,S,E,W, wgs84
+from satellite_photometry import brightness_from_angular_grid
 
 eph = load('de421.bsp')
 earth = eph['earth']
@@ -40,14 +41,12 @@ def calculate_brightness(satellite, observatory,ti):
         np.linspace(0, 360, 180))
 
 
-    intensities = lumos.calculator.get_intensity_observer_frame(
-            starlink_sat.SURFACES, sat_height, sat_altitudes, sat_azimuths,
-            sun_altitude = sunalt.degrees, sun_azimuth = sunaz.degrees,
-            include_earthshine = False
-        )
-        
-    # Convert intensity to AB Magnitude
-    ab_magnitudes = lumos.conversions.intensity_to_ab_mag(intensities)
+    _, ab_magnitudes = brightness_from_angular_grid(
+        starlink_sat.SURFACES, sat_height, sat_altitudes, sat_azimuths,
+        sunalt.degrees, sunaz.degrees,
+        intensity_calculator=lumos.calculator.get_intensity_observer_frame,
+        magnitude_converter=lumos.conversions.intensity_to_ab_mag,
+    )
 
     peak_ab_mag = ab_magnitudes.min()
     idx = np.argmin(ab_magnitudes)

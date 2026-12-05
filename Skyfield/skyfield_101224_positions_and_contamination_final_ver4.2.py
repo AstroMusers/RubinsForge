@@ -35,71 +35,35 @@ quantity_support()
 matplotlib.rcParams['figure.figsize'] = (16,12)
 matplotlib.rcParams['font.size'] = 17
 
-from satellite_photometry import calculate_observer_brightness
+from satellite_photometry import calculate_observer_brightness, guarded_brightness_calculation
+from satellite_photometry import guarded_callback
 from ra_formatting import ra_formatter
+from trail_recording import record_radec_trail, target_topocentric_separation, record_target_match, apparent_target_altaz, geocentric_radec_position
 
 def trail_event(starlink, rubin_obs, ti, zone, sat_ra, sat_dec, sat_dist, sat_t, sat_al, sat_az, sat_hght):
-    start = time.time()
-    max_duration = 60
-    status = False
-    while (((time.time() - start) % 60) < max_duration) & (status == False):
-        difference = starlink - rubin_obs
-        topocentric = difference.at(ti)
-        satra, satdec, distance = topocentric.radec() # ICRF ("J2000")
-        if (distance.to(u.km).value < 2000):
-            sat_ra.append(satra.hours)
-            sat_dec.append(satdec.degrees)
-            sat_dist.append(distance.to(u.m).value)
-            satal, sataz, sat_height = topocentric.altaz()
-            sat_al.append(satal.degrees)
-            sat_az.append(sataz.degrees)
-            sat_hght.append(sat_height.to(u.m).value)
-
-            diff = ti.astimezone(zone) - midnight.astimezone(zone)
-            sat_t.append(diff.total_seconds() / 3600)
-            status = True           
-            return topocentric         
-        else:
-            status = True
-            return None
+    return guarded_callback(
+        lambda: record_radec_trail(starlink, rubin_obs, ti, None, zone, sat_ra, sat_dec,
+                                   sat_dist, sat_t, sat_al, sat_az, sat_hght,
+                                   midnight_factory=lambda: midnight),
+        clock=lambda: time.time(),
+    )
         
 def target_check(target, rubin_obs, ti, topocentric, separation, treshold):
-    start = time.time()
-    max_duration = 60
-    status = False
-    while (((time.time() - start) % 60) < max_duration) & (status == False):
-        difference = target - rubin_obs
-        topocentric_t = difference.at(ti)
-        difference_angle = topocentric.separation_from(topocentric_t)
-        separation.append(difference_angle.arcseconds())
-
-        if (difference_angle.arcseconds() <= treshold):
-            ra_t, dec_t, distance_t = topocentric_t.radec()
-            print(f'Contaminated targets ra/dec : {ra_t} , {dec_t}')
-            L.append(f'Contaminated targets ra/dec : {ra_t} , {dec_t}')
-
-            print(f'Contamination difference angle  : {difference_angle.arcseconds()}')
-            L.append(f'Contamination difference angle  : {difference_angle.arcseconds()}')
-            #print(f'target check done{((time.time() - start) % 60)} seconds')
-            status = True
-            return True
-        else:
-            status = True
-            return False
+    return guarded_callback(
+        lambda: record_target_match(target, rubin_obs, ti, topocentric, separation, treshold,
+                                    log_factory=lambda: L, emit=print,
+                                    separation_calculator=target_topocentric_separation),
+        clock=lambda: time.time(),
+    )
         
   
 
 
 def brightness_calculation(rubinobs_astr, sun, s, f, sat_al, sat_az, sat_hght):
-    start = time.time()
-    max_duration = 60
-    status = False
-    while ((time.time() - start) % 60 < max_duration) & (status == False):
-        result = calculate_observer_brightness(rubinobs_astr, ti, sun, sat_al[s:f], sat_az[s:f], sat_hght[s:f], surfaces=starlink_sat.SURFACES_INFER_BRDFS, intensity_calculator=lumos.calculator.get_intensity_observer_frame, magnitude_converter=lumos.conversions.intensity_to_ab_mag)
-        status = True
-        return result
-    else:
-        return None
+    return guarded_brightness_calculation(
+        lambda: calculate_observer_brightness(rubinobs_astr, ti, sun, sat_al[s:f], sat_az[s:f], sat_hght[s:f], surfaces=starlink_sat.SURFACES_INFER_BRDFS, intensity_calculator=lumos.calculator.get_intensity_observer_frame, magnitude_converter=lumos.conversions.intensity_to_ab_mag),
+        clock=lambda: time.time(),
+    )
 
 # Get the script name
 script_name = os.path.basename(__file__)
@@ -110,7 +74,7 @@ logging.basicConfig(filename=log_filename, level=logging.INFO,
                     format='%(asctime)s - %(levelname)s - %(message)s')
 
 # Redirect stdout and stderr to the log file
-from logging_stream import StreamToLogger
+from logging_stream import StreamToLogger, split_elapsed_seconds, format_wall_clock, format_utc_clock
 
 sys.stdout = StreamToLogger(logging.getLogger('STDOUT'), logging.INFO)
 sys.stderr = StreamToLogger(logging.getLogger('STDERR'), logging.ERROR)
@@ -295,13 +259,12 @@ while t00 < obs_end:
                 filt_targets = []
                 skip = 0
                 for target in targets:
-                    topocentric_t = rubinobs_astr.at(ti).observe(target)
-                    appr = topocentric_t.apparent()
-                    alt_t, az_t, height = appr.altaz()
+                    topocentric_t, appr, alt_t, az_t, height = apparent_target_altaz(rubinobs_astr, target, ti)
                         
                     if alt_t.degrees > 30:
                         ra, dec, dist = appr.radec()
-                        target_i = sf.positionlib.position_of_radec(ra.hours, dec.degrees, t=ti, center=399)
+                        target_i = geocentric_radec_position(ra.hours, dec.degrees, ti,
+                            position_factory=sf.positionlib.position_of_radec)
                         filt_targets.append(wgs84.subpoint(target_i))
 
                 filtered_targets.append(len(filt_targets))
@@ -402,7 +365,7 @@ while t00 < obs_end:
     position_hdu.header['EVENTS'] = event_counter
     position_hdu.header['TRAILCAN'] = trailcan_counter
     position_hdu.header['CONT'] = contamination_counter
-    position_hdu.header['CLOSESTD'] = np.min(daily_separation)
+    position_hdu.header['CLOSESTD'] = np.min(daily_separation) if daily_separation else None
 
     hdu.append(position_hdu)
 
@@ -440,10 +403,8 @@ while t00 < obs_end:
     end_time = time.time()
     total_seconds = end_time - start_time
     # Convert seconds to hours, minutes, and seconds
-    hours = int(total_seconds // 3600)
-    minutes = int((total_seconds % 3600) // 60)
-    seconds = total_seconds % 60
-    current_time = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time()))
+    hours, minutes, seconds = split_elapsed_seconds(total_seconds)
+    current_time = format_utc_clock(time)
     # Print the formatted runtime
     print(f"Current time: {current_time} Runtime: {hours}h {minutes}m {seconds:.2f}s , Day {d} completed.")
     L.append(f"\n Current time: {current_time} Runtime: {hours}h {minutes}m {seconds:.2f}s , Day {d} completed for {valid_starlink_counter} valid events")
@@ -663,9 +624,7 @@ end_time = time.time()
 total_seconds = end_time - start_time
 
 # Convert seconds to hours, minutes, and seconds
-hours = int(total_seconds // 3600)
-minutes = int((total_seconds % 3600) // 60)
-seconds = total_seconds % 60
+hours, minutes, seconds = split_elapsed_seconds(total_seconds)
 
 # Print the formatted runtime
 print(f"Runtime: {hours}h {minutes}m {seconds:.2f}s for {d} days and {np.sum(total_valid)} valid satellite events and {np.sum(total_event)} trail candidates.")
@@ -676,11 +635,9 @@ end_time = time.time()
 total_seconds = end_time - start_time
 
 # Convert seconds to hours, minutes, and seconds
-hours = int(total_seconds // 3600)
-minutes = int((total_seconds % 3600) // 60)
-seconds = total_seconds % 60
-current_time = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-starting_time = c.strftime("%Y-%m-%d %H:%M:%S")
+hours, minutes, seconds = split_elapsed_seconds(total_seconds)
+current_time = format_wall_clock(dt.datetime.now())
+starting_time = format_wall_clock(c)
 # Print the formatted runtime
 print(f"Start time: {starting_time} Current time: {current_time} Runtime: {hours}h {minutes}m {seconds:.2f}s , {d} days completed with {Nsats} satellites per day for {len(targets)} targets")
 L.append(f"\n Start time: {starting_time} Current time: {current_time} Runtime: {hours}h {minutes}m {seconds:.2f}s , {d} days completed with {Nsats} satellites per dayday for {len(targets)} targets")

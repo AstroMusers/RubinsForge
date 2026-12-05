@@ -44,6 +44,25 @@ def test_existing_plots_utility_reexports_the_lightweight_formatter(plots_module
     assert plots_module['ra_formatter'] is ra_formatter
 
 
+@pytest.mark.parametrize('dtype', [float, np.float32, np.float64])
+@pytest.mark.parametrize('angle', [0., np.pi / 12, np.pi, 2 * np.pi, -np.pi / 12,
+                                   np.nextafter(np.pi / 12, -np.inf), np.nextafter(np.pi / 12, np.inf)])
+def test_polar_time_formatter_preserves_day_conversion(dtype, angle):
+    from astropy import units as u
+
+    path = Path(__file__).parents[1] / 'scripts' / 'skyfield_sim_new _optimized_july.py'
+    print(f'Reading from {path}...')
+    tree = ast.parse(path.read_text())
+    definition, = [node for node in ast.walk(tree)
+                   if isinstance(node, ast.FunctionDef) and node.name == 'format_time']
+    namespace = {'np': np, 'u': u}
+    exec(compile(ast.Module(body=[definition], type_ignores=[]), str(path), 'exec'), namespace)
+    value = dtype(angle)
+    total_seconds = (value / (2 * np.pi)) * 86400
+    expected = f'{int(total_seconds // 3600):02d}:{int((total_seconds % 3600) // 60):02d}'
+    assert namespace['format_time'](value) == expected
+
+
 @pytest.mark.parametrize(
     'path',
     sorted(Path(__file__).parents[1].glob('skyfield_*.py')) + [

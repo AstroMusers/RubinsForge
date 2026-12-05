@@ -14,7 +14,7 @@ from astropy.table import Table, Column
 import numpy as np
 import pandas as pd
 from astropy.time import Time, TimeDelta
-from logging_stream import StreamToLogger
+from logging_stream import StreamToLogger, format_wall_clock
 
 _CHILE_TIMEZONE = timezone('Chile/Continental')
 
@@ -431,7 +431,7 @@ def create_exposure_windows(visits_in_twilight):
             fits_rows.append({
                 'visit_id': visit['visit_id'],
                 'mjd': visit['mjd'],
-                'chile_time': visit['chile_time'].strftime('%Y-%m-%d %H:%M:%S'),
+                'chile_time': format_wall_clock(visit['chile_time']),
                 'exposure_time': visit['exposure_time'],
                 'num_exposures': visit['num_exposures'],
                 'filter': visit['filter'],

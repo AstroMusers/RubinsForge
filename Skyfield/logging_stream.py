@@ -1,4 +1,19 @@
-"""Line-buffered text redirection into an existing logger."""
+"""Line-buffered logging and runtime formatting helpers."""
+
+
+def split_elapsed_seconds(total_seconds):
+    """Split elapsed seconds using the existing integer and remainder conventions."""
+    return (int(total_seconds // 3600), int((total_seconds % 3600) // 60), total_seconds % 60)
+
+
+def format_wall_clock(instant):
+    """Format the supplied datetime without changing its time zone."""
+    return instant.strftime('%Y-%m-%d %H:%M:%S')
+
+
+def format_utc_clock(clock):
+    """Format the supplied clock's current time in UTC."""
+    return clock.strftime('%Y-%m-%d %H:%M:%S', clock.gmtime(clock.time()))
 
 
 class StreamToLogger:

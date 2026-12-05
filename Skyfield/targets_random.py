@@ -13,6 +13,7 @@ from skyfield.positionlib import Apparent
 from skyfield.api import load, wgs84, EarthSatellite, N, W,S,E, Star, Angle
 import datetime as dt
 import time
+from logging_stream import split_elapsed_seconds, format_utc_clock
 from pytz import timezone
 from skyfield import almanac
 from skyfield.framelib import galactic_frame
@@ -182,10 +183,8 @@ end_time = time.time()
 total_seconds = end_time - start_time
 
 # Convert seconds to hours, minutes, and seconds
-hours = int(total_seconds // 3600)
-minutes = int((total_seconds % 3600) // 60)
-seconds = total_seconds % 60
-current_time = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time()))
+hours, minutes, seconds = split_elapsed_seconds(total_seconds)
+current_time = format_utc_clock(time)
 # Print the formatted runtime
 print(f"Current time: {current_time} Runtime: {hours}h {minutes}m {seconds:.2f}s")
 

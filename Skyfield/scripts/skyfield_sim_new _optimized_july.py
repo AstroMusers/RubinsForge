@@ -23,6 +23,7 @@ from src.satellites.starlink_sat import *
 from src.utils.calculations import *
 from src.utils.plots import *
 from src.utils.utils import *
+from logging_stream import format_utc_clock, split_elapsed_seconds
 from src.tracking.satellite_tracker import SatelliteTracker
 from src.tracking.target_tracker import TargetTracker
 from src.tracking.exposure_tracker import ExposureTracker
@@ -490,7 +491,7 @@ for day in list(exposure_data.keys()):
                 
                 # Format time on x-axis
                 def format_time(x, pos=None):
-                    total_seconds = (x / (2 * np.pi)) * 86400  # Convert radians to seconds
+                    total_seconds = (x / (2 * np.pi)) * u.day.to(u.s)  # [s]
                     hours = int(total_seconds // 3600)
                     minutes = int((total_seconds % 3600) // 60)
                     return f'{hours:02d}:{minutes:02d}'
@@ -516,10 +517,8 @@ for day in list(exposure_data.keys()):
     end_time = time.time()
     total_seconds = end_time - start_time
     # Convert seconds to hours, minutes, and seconds
-    hours = int(total_seconds // 3600)
-    minutes = int((total_seconds % 3600) // 60)
-    seconds = total_seconds % 60
-    current_time = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time()))
+    hours, minutes, seconds = split_elapsed_seconds(total_seconds)
+    current_time = format_utc_clock(time)
     # Print the formatted runtime
     logger.info('Current time by day end: %s Runtime: %sh %sm %.2fs', current_time, hours, minutes, seconds)
    #L.append(f"\n Current time: {current_time} Runtime: {hours}h {minutes}m {seconds:.2f}s , Day {day[0][0].astimezone(zone).day} completed ")
