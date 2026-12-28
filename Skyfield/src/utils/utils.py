@@ -486,7 +486,7 @@ def create_exposure_windows(visits_in_twilight):
 
     return fits_filename
 
-def get_exposure_windows(exposures_file, step_seconds=1.0):
+def get_exposure_windows(exposures_file, visit_time_scale, step_seconds=1.0):
     """
     Get exposure windows from a FITS file.
 
@@ -513,12 +513,27 @@ def get_exposure_windows(exposures_file, step_seconds=1.0):
         for visit in np.unique(data['visit_id']):
             visit_mask = data['visit_id'] == visit
             visit_data = data[visit_mask]
-            day = Time(visit_data['mjd'][0], format='mjd').to_datetime(timezone=chile_tz).date()
+            visit_time = Time(
+                visit_data["mjd"][0],
+                format="mjd",
+                scale=visit_time_scale,
+            )
+
+            visit_time_utc = visit_time.utc
+
+            start_datetime_utc = visit_time_utc.to_datetime(
+                timezone=dt.timezone.utc
+            )
+
+            start = ts.from_datetime(start_datetime_utc)
+
+            day = start_datetime_utc.astimezone(
+                chile_tz
+            ).date()
 
             if day not in exposure_dict:
                 exposure_dict[day] = {}
-            start = Time(visit_data['mjd'][0], format='mjd').to_datetime(timezone=chile_tz)
-            start = ts.from_datetime(start)            
+         
             duration = float(
                 visit_data["exposure_time"][0]
             )
@@ -1011,6 +1026,242 @@ def load_starlink_snapshot(
         cached["starlinks"],
         cached["df"],
     )
+
+def load_monthly_exposures(
+    exposures_file,
+    visit_time_scale,
+    step_seconds=1.0,
+    progress_every=250,
+):
+    """
+    Load monthly exposure windows and associated target stars
+    in a single pass.
+
+    Returns
+    -------
+    exposure_dict : dict
+        Exposure information grouped by local Chilean date
+        and visit ID.
+
+    exp_star_dict : dict
+        Skyfield target stars and target IDs for each visit.
+    """
+
+    logger = logging.getLogger(__name__)
+
+    if not np.isfinite(step_seconds) or step_seconds <= 0:
+        raise ValueError("step_seconds must be positive.")
+
+    chile_tz = timezone("Chile/Continental")
+    ts = load.timescale()
+
+    exposure_dict = {}
+    exp_star_dict = {}
+
+    logger.info("Reading monthly FITS file: %s", exposures_file)
+
+    columns = [
+        "visit_id",
+        "mjd",
+        "chile_time",
+        "exposure_time",
+        "num_exposures",
+        "filter",
+        "field_ra",
+        "field_dec",
+        "seeing",
+        "sky_brightness",
+        "target_id",
+        "target_ra",
+        "target_dec",
+    ]
+
+    # Extract each required column only once.
+    with fits.open(exposures_file) as hdul:
+
+        data = hdul[1].data
+
+        arrays = {
+            col: np.asarray(data[col]).copy()
+            for col in columns
+        }
+
+    # Decode FITS text columns to Unicode.
+    for col in ["target_id", "chile_time", "filter"]:
+        arrays[col] = arrays[col].astype(str)
+
+    visit_ids = arrays["visit_id"]
+
+    n_rows = len(visit_ids)
+
+    if n_rows == 0:
+        return exposure_dict, exp_star_dict
+
+    # Detect the previously encountered literal byte-string issue.
+    if np.any(np.char.startswith(arrays["target_id"], "b'")):
+        raise ValueError(
+            "Target IDs contain literal byte-string representations. "
+            "Check the input visit FITS file."
+        )
+
+    logger.info("Total target-visit associations: %s", n_rows)
+
+    # =====================================================
+    # GROUP VISITS ONCE
+    # =====================================================
+
+    order = np.argsort(visit_ids, kind="stable")
+
+    sorted_visit_ids = visit_ids[order]
+
+    boundaries = np.concatenate((
+        [0],
+        np.flatnonzero(
+            sorted_visit_ids[1:] != sorted_visit_ids[:-1]
+        ) + 1,
+        [n_rows],
+    ))
+
+    first_indices = order[boundaries[:-1]]
+
+    n_visits = len(first_indices)
+
+    logger.info("Unique visits: %s", n_visits)
+
+    # Convert observation times together rather than
+    # creating individual Astropy Time objects repeatedly.
+    visit_times = Time(
+        arrays["mjd"][first_indices],
+        format="mjd",
+        scale=visit_time_scale,
+    )
+
+    utc_datetimes = visit_times.utc.to_datetime(
+        timezone=dt.timezone.utc
+    )
+
+    # =====================================================
+    # CONSTRUCT BOTH DICTIONARIES
+    # =====================================================
+
+    for i in range(n_visits):
+
+        indices = order[
+            boundaries[i]:boundaries[i + 1]
+        ]
+
+        first = indices[0]
+
+        visit = int(arrays["visit_id"][first])
+
+        start_datetime_utc = utc_datetimes[i]
+
+        start = ts.from_datetime(start_datetime_utc)
+
+        day = start_datetime_utc.astimezone(
+            chile_tz
+        ).date()
+
+        duration = float(
+            arrays["exposure_time"][first]
+        )
+
+        if not np.isfinite(duration) or duration <= 0:
+            raise ValueError(
+                f"Invalid exposure duration for visit {visit}"
+            )
+
+        # Exact exposure endpoint.
+        offsets = np.arange(
+            0.0,
+            duration,
+            step_seconds,
+        )
+
+        offsets = offsets[offsets < duration]
+        offsets = np.append(offsets, duration)
+
+        window = [
+            start + dt.timedelta(seconds=float(offset))
+            for offset in offsets
+        ]
+
+        field_ra = float(arrays["field_ra"][first])
+        field_dec = float(arrays["field_dec"][first])
+
+        target_ids = arrays["target_id"][indices]
+        target_ras = arrays["target_ra"][indices]
+        target_decs = arrays["target_dec"][indices]
+
+        # =================================================
+        # EXPOSURE INFORMATION
+        # =================================================
+
+        exposure_dict.setdefault(day, {})
+
+        exposure_dict[day][visit] = {
+            "visit_id": visit,
+            "mjd": arrays["mjd"][first],
+            "chile_time": arrays["chile_time"][first],
+            "exposure_time": duration,
+            "num_exposures": arrays["num_exposures"][first],
+            "filter": arrays["filter"][first],
+            "field_ra": field_ra,
+            "field_dec": field_dec,
+            "seeing": arrays["seeing"][first],
+            "sky_brightness": arrays["sky_brightness"][first],
+            "target_ids": target_ids,
+            "target_ras": target_ras,
+            "target_decs": target_decs,
+            "visit_center_as_star": Star(
+                Angle(degrees=field_ra),
+                Angle(degrees=field_dec),
+            ),
+            "window": window,
+        }
+
+        # =================================================
+        # TARGET STARS
+        # =================================================
+
+        unique_target_ids, unique_indices = np.unique(
+            target_ids,
+            return_index=True,
+        )
+
+        target_stars = [
+            Star(
+                Angle(degrees=float(target_ras[j])),
+                Angle(degrees=float(target_decs[j])),
+            )
+            for j in unique_indices
+        ]
+
+        exp_star_dict[visit] = {
+            "stars": target_stars,
+            "names": unique_target_ids.tolist(),
+        }
+
+        # Progress monitoring.
+        if (
+            progress_every > 0
+            and (i + 1) % progress_every == 0
+        ) or i + 1 == n_visits:
+
+            logger.info(
+                "Initialized %s / %s visits (%.1f%%)",
+                i + 1,
+                n_visits,
+                100 * (i + 1) / n_visits,
+            )
+
+    logger.info(
+        "Initialization complete: %s days, %s visits",
+        len(exposure_dict),
+        n_visits,
+    )
+
+    return exposure_dict, exp_star_dict
 # def get_daily_twilight_periods_mjd(start_date, end_date, location=None, eph=None):
 #     """
 #     Get twilight periods for each day in MJD format
