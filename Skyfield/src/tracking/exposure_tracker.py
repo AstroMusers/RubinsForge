@@ -114,6 +114,7 @@ class ExposureTracker:
                     'alt': sat_info['alt'],
                     'az': sat_info['az'],
                     'height': sat_info['height'],
+                    'distance': sat_info['distance'],
                     'intensity': sat_info.get('intensity', np.nan),
                     'ab_magnitude': sat_info.get('ab_magnitude', np.nan),
                     'angular_velocity': angular_velocity
@@ -139,6 +140,7 @@ class ExposureTracker:
             contaminated_ab_magnitudes = contamination_data.get('ab_magnitudes', [])
             contaminated_separations = contamination_data.get('contaminated_separations', [])
             contaminated_sunlit = contamination_data.get("sunlit", [])
+            contaminated_earthshine = contamination_data.get("earthshine", [])
             contaminated_t_closest = contamination_data.get("contaminated_t_closest", [])
             contaminated_event_times = contamination_data.get("event_times", [] )
 
@@ -149,7 +151,7 @@ class ExposureTracker:
 
             tle_age_event_h = contamination_data.get(
                 "tle_age_event_h",
-                np.nan,
+                [],
             )
             for idx, target in enumerate(contaminated_targets):
                 target_name = contaminated_names[idx] if idx < len(contaminated_names) else 'UNKNOWN_TARGET'
@@ -167,7 +169,11 @@ class ExposureTracker:
                     if idx < len(contaminated_sunlit)
                     else False
                 )
-
+                target_earthshine = (
+                    contaminated_earthshine[idx]
+                    if idx < len(contaminated_earthshine)
+                    else False
+                )
                 target_t_closest = (
                     contaminated_t_closest[idx]
                     if idx < len(contaminated_t_closest)
@@ -179,6 +185,11 @@ class ExposureTracker:
                     if idx < len(contaminated_event_times)
                     else None
                 )
+                target_tle_age_event_h = (
+                    tle_age_event_h[idx]
+                    if idx < len(tle_age_event_h)
+                    else np.nan
+                )
 
                 self.all_contaminated_targets.append({
                     'time': ti,
@@ -189,10 +200,11 @@ class ExposureTracker:
                     'ab_magnitude': target_ab_magnitude,
                     'contaminated_separations': target_separation,
                     'sunlit': target_sunlit,
+                    'earthshine': target_earthshine, 
                     't_closest': target_t_closest,
                     'event_time': target_event_time,
                     'tle_quality': tle_quality,
-                    'tle_age_event_h': tle_age_event_h
+                    'tle_age_event_h': target_tle_age_event_h
 
                 })
                 self.all_contaminated_names.append(target_name)
@@ -344,16 +356,17 @@ class ExposureTracker:
                 satellite_alts = [pos['alt'] for pos in self.all_satellite_positions]
                 satellite_azs = [pos['az'] for pos in self.all_satellite_positions]
                 satellite_heights = [pos['height'] for pos in self.all_satellite_positions]
+                satellite_distances =  [pos['distance'] for pos in self.all_satellite_positions]
                 satellite_intensities = [pos['intensity'] for pos in self.all_satellite_positions]
                 satellite_magnitudes = [pos['ab_magnitude'] for pos in self.all_satellite_positions]
                 satellite_angular_velocities = [pos.get('angular_velocity', np.nan) for pos in self.all_satellite_positions]
                 
                 main_table = Table([
                     satellite_times, satellite_names, satellite_azs, satellite_alts,
-                    satellite_heights, satellite_intensities, satellite_magnitudes, satellite_angular_velocities
+                    satellite_heights,satellite_distances, satellite_intensities, satellite_magnitudes, satellite_angular_velocities
                 ], names=[
                     'Time', 'Satellite_Name', 'Azimuth', 'Altitude',
-                    'Height', 'Intensity', 'AB_Magnitude', 'Angular_Velocity'
+                    'Height','Distance', 'Intensity', 'AB_Magnitude', 'Angular_Velocity'
                 ])
             
             main_hdu = fits.BinTableHDU(main_table)
@@ -407,7 +420,10 @@ class ExposureTracker:
                 ct["sunlit"]
                 for ct in self.all_contaminated_targets
             ]
-
+            earthshine_flags = [
+                ct["earthshine"]
+                for ct in self.all_contaminated_targets
+            ]
             t_closest_values = [
                 ct["t_closest"]
                 for ct in self.all_contaminated_targets
@@ -453,6 +469,7 @@ class ExposureTracker:
                     target_azs,
                     contaminating_satellites,
                     sunlit_flags,
+                    earthshine_flags,
                     t_closest_values,
                     event_times,
                     contaminated_separations,
@@ -468,6 +485,7 @@ class ExposureTracker:
                     "Target_Az",
                     "Contaminating_Satellite",
                     "Sunlit",
+                    "Earthshine",
                     "t_closest",
                     "Event_Time",
                     "Contaminated_Separation_arcsec",
@@ -477,7 +495,19 @@ class ExposureTracker:
                     "TLE_Age_Event_h",
                 ],
             )
+            for name in contamination_table.colnames:
+                vals = contamination_table[name]
+                types = [type(v).__name__ for v in vals]
 
+                if len(set(types)) > 1:
+                    print(
+                        f"Mixed types in {name}:",
+                        types
+                    )
+                    print(
+                        "TLE_Age_Event_h:",
+                        contamination_table["TLE_Age_Event_h"]
+                    )
             contamination_table = fits_sanitize_table(contamination_table)
             try:
                 contamination_hdu = fits.BinTableHDU(contamination_table)
