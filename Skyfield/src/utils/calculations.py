@@ -23,10 +23,16 @@ import lumos.conversions
 
 logger = logging.getLogger(__name__)
 
+# Approximate global mean Earth Bond albedo.
+# This is a pragmatic default for diffuse Earthshine, not a full Earth BRDF.
+DEFAULT_EARTH_ALBEDO = 0.306
+DEFAULT_EARTH_BRDF = lumos.brdf.library.LAMBERTIAN(DEFAULT_EARTH_ALBEDO)
+
 
 
     
-def brightness_calculation(rubinobs_astr, ti, sun, s, f, sat_al, sat_az, sat_hght):  
+def brightness_calculation(rubinobs_astr, ti, sun, s, f, sat_al, sat_az, sat_hght, include_sun=True, earthshine=False, earth_brdf=None):  
+
     start = time.time()
     max_duration = 60
     status = False
@@ -42,10 +48,16 @@ def brightness_calculation(rubinobs_astr, ti, sun, s, f, sat_al, sat_az, sat_hgh
             sat_al[s:f], 
             sat_az[s:f])
         sat_heights = sat_hght[s:f] # in meters
+
+        if earthshine and earth_brdf is None:
+            earth_brdf = DEFAULT_EARTH_BRDF
+
         intensities = lumos.calculator.get_intensity_observer_frame(
                 starlink_sat.SURFACES_LAB_BRDFS, sat_heights, sat_altitudes, sat_azimuths,
-                sun_altitude = sun_al, sun_azimuth = sun_az,
-                include_earthshine = False)
+                sun_altitude = sun_al, sun_azimuth = sun_az,    
+                include_sun = include_sun,
+                include_earthshine = earthshine,
+                earth_brdf = earth_brdf)
 
         # Convert intensity to AB Magnitude
         ab_magnitudes = lumos.conversions.intensity_to_ab_mag(intensities)
@@ -55,7 +67,7 @@ def brightness_calculation(rubinobs_astr, ti, sun, s, f, sat_al, sat_az, sat_hgh
     else:
         return None
     
-def point_brightness_calculation(rubinobs_astr, ti, sun, al, az, height):  
+def point_brightness_calculation(rubinobs_astr, ti, sun, al, az, height, include_sun=True, earthshine=False, earth_brdf=None):  
     start = time.time()
     max_duration = 60
     status = False
@@ -73,10 +85,16 @@ def point_brightness_calculation(rubinobs_astr, ti, sun, al, az, height):
             al, 
             az)
         sat_heights = height # in meters
+
+        if earthshine and earth_brdf is None:
+            earth_brdf = DEFAULT_EARTH_BRDF
+
         intensity = lumos.calculator.get_intensity_observer_frame(
                 starlink_sat.SURFACES_LAB_BRDFS, sat_heights, sat_altitudes, sat_azimuths,
                 sun_altitude = sun_al, sun_azimuth = sun_az,
-                include_earthshine = False)
+                include_sun = include_sun,
+            include_earthshine = earthshine,
+            earth_brdf = earth_brdf, )
 
         # Convert intensity to AB Magnitude
         ab_magnitude = lumos.conversions.intensity_to_ab_mag(intensity)
