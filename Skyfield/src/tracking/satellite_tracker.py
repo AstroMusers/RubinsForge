@@ -5,6 +5,7 @@ from ..utils.calculations import point_brightness_calculation
 from ..satellites import starlink_sat
 import lumos.calculator
 import lumos.conversions
+from skyfield.api import load, wgs84
 
 class SatelliteTracker:
     def __init__(self):
@@ -12,6 +13,7 @@ class SatelliteTracker:
         self.current_alt = None
         self.current_az = None
         self.current_height = None
+        self.current_distance = None
         self.current_topocentric = None
         self.current_time = None
         self.current_satellite_name = None
@@ -20,6 +22,7 @@ class SatelliteTracker:
         self.previous_alt = None
         self.previous_az = None
         self.previous_height = None
+        self.previous_distance = None
         self.previous_topocentric = None
         self.previous_time = None
         self.previous_satellite_name = None
@@ -27,7 +30,7 @@ class SatelliteTracker:
         # Position history for analysis
         self.position_history = []
     
-    def _update_positions(self, satal, sataz, sat_height, topocentric, ti, satellite_name):
+    def _update_positions(self, satal, sataz, sat_height, sat_distance, topocentric, ti, satellite_name):
         """
         Internal method to update current and previous positions
         """
@@ -35,6 +38,7 @@ class SatelliteTracker:
         self.previous_alt = self.current_alt
         self.previous_az = self.current_az
         self.previous_height = self.current_height
+        self.previous_distance = self.current_distance
         self.previous_topocentric = self.current_topocentric
         self.previous_time = self.current_time
         self.previous_satellite_name = self.current_satellite_name
@@ -43,62 +47,73 @@ class SatelliteTracker:
         self.current_alt = satal.degrees
         self.current_az = sataz.degrees
         self.current_height = sat_height.to(u.m).value
+        self.current_distance = sat_distance.to(u.m).value
         self.current_topocentric = topocentric
         self.current_time = ti
         self.current_satellite_name = satellite_name
         
-    def trail_event(self, starlink, rubin_obs, ti, sat_t, sat_al, sat_az, sat_hght):
-        """
-        Modified trail_event that stores current and previous positions
-        """
-        start = time.time()
-        max_duration = 60
-        status = False
+    # def trail_event(self, starlink, rubin_obs, ti, sat_t, sat_al, sat_az, sat_hght):
+    #     """
+    #     Modified trail_event that stores current and previous positions
+    #     """
+    #     start = time.time()
+    #     max_duration = 60
+    #     status = False
         
-        while (((time.time() - start) % 60) < max_duration) & (status == False):
-            difference = starlink - rubin_obs
-            topocentric = difference.at(ti)
-            satal, sataz, sat_height = topocentric.altaz()
+    #     while (((time.time() - start) % 60) < max_duration) & (status == False):
+    #         difference = starlink - rubin_obs
+    #         topocentric = difference.at(ti)
+    #         satal, sataz, sat_height = topocentric.altaz()
             
-            # Update positions (current becomes previous, new becomes current)
-            self._update_positions(satal, sataz, sat_height, topocentric, ti, starlink.name)
+    #         # Update positions (current becomes previous, new becomes current)
+    #         self._update_positions(satal, sataz, sat_height, topocentric, ti, starlink.name)
             
-            if (sat_height.to(u.km).value < 2000):
-                sat_al.append(self.current_alt)
-                sat_az.append(self.current_az)
-                sat_hght.append(self.current_height)
-                sat_t.append(ti)
+    #         if (sat_height.to(u.km).value < 2000):
+    #             sat_al.append(self.current_alt)
+    #             sat_az.append(self.current_az)
+    #             sat_hght.append(self.current_height)
+    #             sat_t.append(ti)
                 
-                # Store in history
-                self.position_history.append({
-                    'alt': self.current_alt,
-                    'az': self.current_az,
-                    'height': self.current_height,
-                    'time': ti,
-                    'satellite': starlink.name,
-                    'topocentric': topocentric
-                })
+    #             # Store in history
+    #             self.position_history.append({
+    #                 'alt': self.current_alt,
+    #                 'az': self.current_az,
+    #                 'height': self.current_height,
+    #                 'time': ti,
+    #                 'satellite': starlink.name,
+    #                 'topocentric': topocentric
+    #             })
                 
-                status = True
-                return topocentric
-            else:
-                status = True
-                return None
+    #             status = True
+    #             return topocentric
+    #         else:
+    #             status = True
+    #             return None
 
     def _position_at_time(self, starlink, rubin_obs, ti):
-        """
-        Return the satellite topocentric position at a specific time.
-        """
+
         difference = starlink - rubin_obs
         topocentric = difference.at(ti)
 
-        sat_alt, sat_az, sat_distance = topocentric.altaz()
+        sat_alt, sat_az, sat_distance = (
+            topocentric.altaz()
+        )
+
+        geocentric = starlink.at(ti)
+        sat_geodetic_height = (
+            wgs84.height_of(geocentric)
+        )
 
         return {
             "topocentric": topocentric,
             "sat_alt": sat_alt,
             "sat_az": sat_az,
+
+            # Observer-to-satellite slant range
             "sat_distance": sat_distance,
+
+            # Height above terrestrial ellipsoid
+            "sat_height": sat_geodetic_height,
         }
 
     def point_trail_event(self, starlink, rubin_obs, ti):
@@ -115,11 +130,13 @@ class SatelliteTracker:
         topocentric = pos["topocentric"]
         sat_alt = pos["sat_alt"]
         sat_az = pos["sat_az"]
+        sat_height = pos["sat_height"]
         sat_distance = pos["sat_distance"]
 
         self._update_positions(
             sat_alt,
             sat_az,
+            sat_height,
             sat_distance,
             topocentric,
             ti,
@@ -128,7 +145,7 @@ class SatelliteTracker:
 
         return topocentric
     
-    def brightness_calculation_at_event_time(self, starlink, rubinobs, rubinobs_astr, sun, event_time):
+    def brightness_calculation_at_event_time(self, starlink, rubinobs, rubinobs_astr, sun, event_time, include_sun=True, earthshine=False):
         """
         Calculate brightness using the satellite position
         propagated directly to event_time.
@@ -137,8 +154,7 @@ class SatelliteTracker:
         pos_dict_at_event_time = self._position_at_time(starlink, rubinobs, event_time)
         sat_al = pos_dict_at_event_time['sat_alt'].degrees 
         sat_az = pos_dict_at_event_time['sat_az'].degrees
-        sat_height = pos_dict_at_event_time['sat_distance'].to(u.m).value
-
+        sat_height = pos_dict_at_event_time['sat_height'].to(u.m).value
         return point_brightness_calculation(
             rubinobs_astr,
             event_time,
@@ -146,9 +162,11 @@ class SatelliteTracker:
             [sat_al],
             [sat_az],
             sat_height,
+            include_sun=include_sun,
+            earthshine=earthshine
         )
     
-    def brightness_calculation_previous(self, rubinobs_astr, sun):
+    def brightness_calculation_previous(self, rubinobs_astr, sun, include_sun=True, earthshine=False):
         """
         Calculate brightness using the previous satellite position.
         """
@@ -162,6 +180,8 @@ class SatelliteTracker:
             [self.previous_alt],
             [self.previous_az],
             self.previous_height,
+            include_sun=include_sun,
+            earthshine=earthshine
         )
     
     def calculate_angular_velocity(self):
@@ -202,6 +222,7 @@ class SatelliteTracker:
             'alt': self.current_alt,
             'az': self.current_az,
             'height': self.current_height,
+            'distance': self.current_distance,
             'topocentric': self.current_topocentric,
             'time': self.current_time,
             'satellite_name': self.current_satellite_name
@@ -215,6 +236,7 @@ class SatelliteTracker:
             'alt': self.previous_alt,
             'az': self.previous_az,
             'height': self.previous_height,
+            'distance': self.previous_distance,
             'topocentric': self.previous_topocentric,
             'time': self.previous_time,
             'satellite_name': self.previous_satellite_name
@@ -254,6 +276,7 @@ class SatelliteTracker:
         self.current_alt = None
         self.current_az = None
         self.current_height = None
+        self.current_distance = None
         self.current_topocentric = None
         self.current_time = None
         self.current_satellite_name = None
@@ -263,6 +286,7 @@ class SatelliteTracker:
         self.previous_alt = None
         self.previous_az = None
         self.previous_height = None
+        self.previous_distance = None
         self.previous_topocentric = None
         self.previous_time = None
         self.previous_satellite_name = None
@@ -296,13 +320,24 @@ class SatelliteTracker:
             return None
         return self.previous_height / 1000.0
     
+    def get_distance_km(self):
+        """Get current distance in kilometers"""
+        if self.current_distance is None:
+            return None
+        return self.current_distance / 1000.0
+    
+    def get_previous_distance_km(self):
+        if self.previous_distance is None:
+            return None
+        return self.previous_distance / 1000.0      
+    
     def print_current_status(self):
         """Print current satellite status"""
         if self.current_alt is None:
             print("No current satellite position available")
         else:
             print(f"Current satellite: {self.current_satellite_name}")
-            print(f"  Current: Alt={self.current_alt:.2f}°, Az={self.current_az:.2f}°, Height={self.get_height_km():.1f}km")
+            print(f"  Current: Alt={self.current_alt:.2f}°, Az={self.current_az:.2f}°, Height={self.get_height_km():.1f}km, Distance={self.get_distance_km():.1f}km")
             
             if self.previous_alt is not None:
                 print(f"  Previous: Alt={self.previous_alt:.2f}°, Az={self.previous_az:.2f}°, Height={self.get_previous_height_km():.1f}km")
