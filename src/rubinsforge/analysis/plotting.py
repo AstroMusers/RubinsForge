@@ -1,6 +1,19 @@
+"""Plotting functions for RubinsForge analysis."""
+from pathlib import Path
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
+from matplotlib.colors import LinearSegmentedColormap, LogNorm, Normalize
 import seaborn as sns
-from matplotlib.colors import LinearSegmentedColormap
+
+def _truncated_cmap(name):
+    cmap = plt.colormaps[name].resampled(256)
+    return LinearSegmentedColormap.from_list(name + "_trimmed", cmap(np.linspace(0.2, 1.0, 256)))
+
+my_cmap_g = _truncated_cmap("Greens")
+my_cmap_b = _truncated_cmap("Blues")
+my_cmap_r = _truncated_cmap("Reds")
 
 def circular_mean_deg(values):
         vals = pd.to_numeric(values, errors="coerce").dropna().to_numpy(dtype=float)
@@ -13,10 +26,11 @@ def circular_mean_deg(values):
 
         if np.isclose(s, 0.0) and np.isclose(c, 0.0):
             return np.nan
-        
+
         return float((np.degrees(np.arctan2(s, c)) + 360.0) % 360.0)
 
- def color_from_fraction(frac):
+
+def color_from_fraction(frac):
         if pd.isna(frac):
             return "gray"
         if frac >= 1.0:
@@ -35,12 +49,14 @@ def marker_from_days(n_days):
         return "s"
     return "^"
 
+
 def plot_contaminated_targets_map(
         contaminated_targets_df,
         background_targets_df=None,
         ax=None,
         figsize=(10, 6),
         k=1.0,
+        scale="linear"
     ):
         """
         Plot contaminated targets on the sky in RA/Dec.
@@ -63,11 +79,37 @@ def plot_contaminated_targets_map(
 
         df = df.dropna(subset=["ra", "dec"]).copy()
 
+        scale = str(scale).lower()
+        if scale not in {"linear", "log"}:
+            raise ValueError("scale must be either 'linear' or 'log'")
+
         # Guard against zero total nights.
         df["sunlit_fraction"] = (
             pd.to_numeric(df["n_nights_sunlit_contaminated"], errors="coerce")
             / pd.to_numeric(df["n_nights_total"], errors="coerce").replace(0, np.nan)
         )
+
+        if scale == "log":
+            positive_fractions = df.loc[
+                np.isfinite(df["sunlit_fraction"])
+                & (df["sunlit_fraction"] > 0),
+                "sunlit_fraction",
+            ]
+            if positive_fractions.empty:
+                raise ValueError(
+                    "Log color scale requires at least one positive sunlit fraction"
+                )
+
+            vmax = float(positive_fractions.max())
+            vmin = float(positive_fractions.min())
+            if vmin == vmax:
+                vmin /= 10.0
+            color_norm = LogNorm(vmin=vmin, vmax=vmax)
+            color_map = plt.colormaps["viridis"].copy()
+            color_map.set_bad("lightgray")
+        else:
+            color_norm = Normalize(vmin=0, vmax=1)
+            color_map = "viridis"
 
         if ax is None:
             fig, ax = plt.subplots(figsize=figsize)
@@ -75,8 +117,6 @@ def plot_contaminated_targets_map(
             fig = ax.figure
 
         # Background layer: all targets ever observed
-        if background_targets_df is None and "opsim_targets_df" in globals():
-            background_targets_df = opsim_targets_df
 
         if background_targets_df is not None:
             bg = background_targets_df.copy()
@@ -130,9 +170,8 @@ def plot_contaminated_targets_map(
                 subset["ra"],
                 subset["dec"],
                 c=subset["sunlit_fraction"],
-                cmap="viridis",
-                vmin=0,
-                vmax=1,
+                cmap=color_map,
+                norm=color_norm,
                 s=size,
                 marker=marker,
                 edgecolors="black",
@@ -185,7 +224,8 @@ def plot_contaminated_targets_map(
 
         return ax
 
-def plot_contamination_heatmaps(contamination_targets_df, figsize=(10, 4), plot_dir=plot_dir):
+
+def plot_contamination_heatmaps(contamination_targets_df, figsize=(10, 4), plot_dir=None):
     """
     Parameters
     ----------
@@ -197,6 +237,10 @@ def plot_contamination_heatmaps(contamination_targets_df, figsize=(10, 4), plot_
         - n_nights_total
         - n_nights_sunlit_contaminated
     """
+    if plot_dir is None:
+        raise ValueError("Pass plot_dir explicitly")
+    plot_dir = Path(plot_dir)
+    plot_dir.mkdir(parents=True, exist_ok=True)
     df = contamination_targets_df.copy()
     df = df.dropna(subset=["ra", "dec"]).copy()
 
@@ -272,9 +316,13 @@ def plot_ra_dec_kde_comparison(
         dec_col_all="target_dec",
         ra_col_contaminated="ra",
         dec_col_contaminated="dec",
-        plot_dir=plot_dir
+        plot_dir=None
     ):
         """Plot Seaborn KDE density maps for all observed and contaminated targets."""
+        if plot_dir is None:
+            raise ValueError("Pass plot_dir explicitly")
+        plot_dir = Path(plot_dir)
+        plot_dir.mkdir(parents=True, exist_ok=True)
         all_df = all_targets_df.copy()
         contam_df = contaminated_targets_df.copy()
 
@@ -306,11 +354,11 @@ def plot_ra_dec_kde_comparison(
         def supports_kde(d):
             a=d[["ra","dec"]].dropna().to_numpy(dtype=float)
             return len(a)>=3 and np.linalg.matrix_rank(a-a.mean(axis=0))==2
-        
+
         if not supports_kde(all_plot):
             print("Insufficient non-collinear observed positions for KDE.")
             return
-        
+
         dec_min = max(-90.0, float(all_plot["dec"].min()-2))
         dec_max = min(90.0, float(all_plot["dec"].max()+2))
 
@@ -422,6 +470,10 @@ def plot_ra_dec_kde_comparison(
 
 
 def plot_contamination_diagnostics(df, plot_dir, contamination_threshold_arcsec=67.5):
+    if plot_dir is None:
+        raise ValueError("Pass plot_dir explicitly")
+    plot_dir = Path(plot_dir)
+    plot_dir.mkdir(parents=True, exist_ok=True)
     if df.empty:
         print("No contamination events to plot.")
         return
@@ -473,150 +525,208 @@ def plot_contamination_diagnostics(df, plot_dir, contamination_threshold_arcsec=
             plt.savefig(plot_dir / "contamination_ab_magnitude_histogram.png", dpi=300, bbox_inches="tight")
 
 
-    def plot_sunlit_satellite_median_tle_kde(summary_df, atmomofcont_df, figsize=(7, 5), plot_dir=plot_dir):
-        """Plot the distribution of median TLE inclination and orbital altitude."""
-        required = {
-            "satellite_name",
-            "inclination_median_deg",
-            "orbital_altitude_median_km",
-        }
-        missing = sorted(required - set(summary_df.columns))
-        if missing:
-            raise KeyError(f"sunlit_satellite_tle_history_summary is missing: {missing}")
+def plot_satellite_median_tle_hist2d(
+    summary_df,
+    figsize=(7, 5),
+    bins=(15, 15),
+    plot_dir=None,
+    population_label="Satellite",
+):
+    """Plot a 2D count histogram of per-satellite median TLE values."""
+    required = {
+        "inclination_median_deg",
+        "orbital_altitude_median_km",
+    }
+    missing = sorted(required - set(summary_df.columns))
+    if missing:
+        raise KeyError(f"TLE summary is missing required columns: {missing}")
 
-        plot_df = summary_df.copy()
-        plot_df["inclination_median_deg"] = pd.to_numeric(
-            plot_df["inclination_median_deg"], errors="coerce"
-        )
-        plot_df["orbital_altitude_median_km"] = pd.to_numeric(
-            plot_df["orbital_altitude_median_km"], errors="coerce"
-        )
-        plot_df = plot_df.dropna(
-            subset=["inclination_median_deg", "orbital_altitude_median_km"]
-        ).copy()
-        plot_df["inclination_mean_deg"] = pd.to_numeric(
-            plot_df["inclination_mean_deg"], errors="coerce"
-        )
-        plot_df["orbital_altitude_mean_km"] = pd.to_numeric(
-            plot_df["orbital_altitude_mean_km"], errors="coerce"
-        )
-        plot_df = plot_df.dropna(
-            subset=["inclination_mean_deg", "orbital_altitude_mean_km"]
-        ).copy()
-        cont_plot_df = atmomofcont_df.copy()
+    plot_df = summary_df.copy()
+    for column in required:
+        plot_df[column] = pd.to_numeric(plot_df[column], errors="coerce")
+    plot_df = plot_df.replace([np.inf, -np.inf], np.nan).dropna(
+        subset=list(required)
+    )
 
-        cont_plot_df["inclination_deg"] = pd.to_numeric(
-            cont_plot_df["inclination_deg"], errors='coerce'
-        )
-        cont_plot_df["orbital_altitude_km"] = pd.to_numeric(
-            cont_plot_df["orbital_altitude_km"], errors='coerce'
-        )
-        cont_plot_df = cont_plot_df.dropna(
-            subset=["inclination_deg", "orbital_altitude_km"]
-        ).copy()
+    if plot_df.empty:
+        print("No finite median TLE values available for the 2D histogram.")
+        return None
 
-        if plot_df.empty:
-            print("No median TLE orbital parameters are available for plotting.")
-            return None
+    fig, ax = plt.subplots(figsize=figsize)
+    counts, _, _, image = ax.hist2d(
+        plot_df["inclination_median_deg"],
+        plot_df["orbital_altitude_median_km"],
+        bins=bins,
+        cmap="viridis",
+        cmin=0,
+    )
+    colorbar = fig.colorbar(image, ax=ax, orientation="horizontal", pad=0.0, location="top")
+    colorbar.set_label("Number of satellites")
 
-        fig, ax = plt.subplots(figsize=figsize)
+    label = str(population_label).strip() or "Satellite"
+    ax.set_xlabel("Inclination [deg]")
+    ax.set_ylabel("Orbital altitude [km]")
+    # ax.set_title(f"{label} median TLE distribution")
+    ax.grid(True, alpha=0.2)
+    fig.tight_layout()
 
-        if len(plot_df) >= 2:
-            sns.kdeplot(
-                data=plot_df,
-                x="inclination_median_deg",
-                y="orbital_altitude_median_km",
-                fill=False,
-                levels=9,
-                thresh=0.03,
-                cmap=my_cmap_b,
-                alpha=1,
-                ax=ax,
-                zorder=2,
-                linewidths=1,
-                label="Median"
-            )
-            sns.kdeplot(
-                data=plot_df,
-                x="inclination_mean_deg",
-                y="orbital_altitude_mean_km",
-                fill=False,
-                levels=9,
-                thresh=0.03,
-                cmap=my_cmap_r,
-                alpha=1,
-                ax=ax,
-                zorder=3,
-                linewidths=1,
-                linestyles="--",
-                label="Mean"
-            )
-        # sc = ax.scatter(
-        #     plot_df["inclination_median_deg"],
-        #     plot_df["orbital_altitude_median_km"],
-        #     s=45,
-        #     c="#F27C4E",
-        #     edgecolors="black",
-        #     linewidths=0.6,
-        #     alpha=0.9,
-        #     zorder=3,
-        #     label="Sunlit-contaminating satellites",
-        # )
-            sns.kdeplot(
-                data=cont_plot_df,
-                x="inclination_deg",
-                y="orbital_altitude_km",
-                fill=True,
-                levels=9,
-                thresh=0.03,
-                cmap=my_cmap_g,
-                alpha=1,
-                ax=ax,
-                zorder=1,
-                label="At contamination"
-            )
-        # sc = ax.scatter(
-        #     plot_df["inclination_median_deg"],
-        #     plot_df["orbital_altitude_median_km"],
-        #     s=45,
-        #     c="#F27C4E",
-        #     edgecolors="black",
-        #     linewidths=0.6,
-        #     alpha=0.9,
-        #     zorder=3,
-        #     label="Sunlit-contaminating satellites",
-        # )
-
-        ax.set_xlabel("Inclination [deg]")
-        ax.set_ylabel("Orbital altitude [km]")
-        ax.set_ylim(300, 610)
-        ax.set_xlim(30, 110)
-        # ax.grid(True, alpha=0.18)
-        legend_handles = [
-            Line2D([0], [0], color=my_cmap_g(0.8), lw=3, label="Snapshot used in simulation"),
-            Line2D([0], [0], color=my_cmap_b(0.8), lw=2, label="Median TLE values"),
-            Line2D([0], [0], color=my_cmap_r(0.8), lw=2, linestyle="--", label="Mean TLE values"),
-        ]
-        ax.legend(handles=legend_handles, frameon=False, loc="lower right", fontsize=11)
-        plt.tight_layout()
-
+    if plot_dir is not None:
+        plot_dir = Path(plot_dir)
         plot_dir.mkdir(parents=True, exist_ok=True)
-        output_path = plot_dir / "sunlit_satellite_median_tle_altitude_inclination_kde.png"
-        plt.savefig(output_path, dpi=300, bbox_inches="tight")
-        plt.show()
-
+        safe_label = "_".join(label.lower().split())
+        output_path = plot_dir / f"{safe_label}_satellite_median_tle_hist2d.png"
+        fig.savefig(output_path, dpi=300, bbox_inches="tight")
         print(f"Saved: {output_path}")
-        return ax
+
+    return ax
 
 
-    if "sunlit_satellite_tle_history_summary" not in globals():
-        raise NameError(
-            "sunlit_satellite_tle_history_summary is not defined. "
-            "Run the TLE-history collection cell first."
+def plot_sunlit_satellite_median_tle_kde(summary_df, atmomofcont_df, figsize=(7, 5), plot_dir=None):
+    """Plot the distribution of median TLE inclination and orbital altitude."""
+    if plot_dir is None:
+        raise ValueError("Pass plot_dir explicitly")
+    plot_dir = Path(plot_dir)
+    plot_dir.mkdir(parents=True, exist_ok=True)
+    required = {
+        "satellite_name",
+        "inclination_median_deg",
+        "orbital_altitude_median_km",
+    }
+    missing = sorted(required - set(summary_df.columns))
+    if missing:
+        raise KeyError(f"sunlit_satellite_tle_history_summary is missing: {missing}")
+
+    plot_df = summary_df.copy()
+    plot_df["inclination_median_deg"] = pd.to_numeric(
+        plot_df["inclination_median_deg"], errors="coerce"
+    )
+    plot_df["orbital_altitude_median_km"] = pd.to_numeric(
+        plot_df["orbital_altitude_median_km"], errors="coerce"
+    )
+    plot_df = plot_df.dropna(
+        subset=["inclination_median_deg", "orbital_altitude_median_km"]
+    ).copy()
+    plot_df["inclination_mean_deg"] = pd.to_numeric(
+        plot_df["inclination_mean_deg"], errors="coerce"
+    )
+    plot_df["orbital_altitude_mean_km"] = pd.to_numeric(
+        plot_df["orbital_altitude_mean_km"], errors="coerce"
+    )
+    plot_df = plot_df.dropna(
+        subset=["inclination_mean_deg", "orbital_altitude_mean_km"]
+    ).copy()
+    cont_plot_df = atmomofcont_df.copy()
+
+    cont_plot_df["inclination_deg"] = pd.to_numeric(
+        cont_plot_df["inclination_deg"], errors='coerce'
+    )
+    cont_plot_df["orbital_altitude_km"] = pd.to_numeric(
+        cont_plot_df["orbital_altitude_km"], errors='coerce'
+    )
+    cont_plot_df = cont_plot_df.dropna(
+        subset=["inclination_deg", "orbital_altitude_km"]
+    ).copy()
+
+    if plot_df.empty:
+        print("No median TLE orbital parameters are available for plotting.")
+        return None
+
+    fig, ax = plt.subplots(figsize=figsize)
+
+    if len(plot_df) >= 2:
+        sns.kdeplot(
+            data=plot_df,
+            x="inclination_median_deg",
+            y="orbital_altitude_median_km",
+            fill=False,
+            levels=9,
+            thresh=0.03,
+            cmap=my_cmap_b,
+            alpha=1,
+            ax=ax,
+            zorder=2,
+            linewidths=1,
+            label="Median"
         )
+        sns.kdeplot(
+            data=plot_df,
+            x="inclination_mean_deg",
+            y="orbital_altitude_mean_km",
+            fill=False,
+            levels=9,
+            thresh=0.03,
+            cmap=my_cmap_r,
+            alpha=1,
+            ax=ax,
+            zorder=3,
+            linewidths=1,
+            linestyles="--",
+            label="Mean"
+        )
+    # sc = ax.scatter(
+    #     plot_df["inclination_median_deg"],
+    #     plot_df["orbital_altitude_median_km"],
+    #     s=45,
+    #     c="#F27C4E",
+    #     edgecolors="black",
+    #     linewidths=0.6,
+    #     alpha=0.9,
+    #     zorder=3,
+    #     label="Sunlit-contaminating satellites",
+    # )
+        sns.kdeplot(
+            data=cont_plot_df,
+            x="inclination_deg",
+            y="orbital_altitude_km",
+            fill=True,
+            levels=9,
+            thresh=0.03,
+            cmap=my_cmap_g,
+            alpha=1,
+            ax=ax,
+            zorder=1,
+            label="At contamination"
+        )
+    # sc = ax.scatter(
+    #     plot_df["inclination_median_deg"],
+    #     plot_df["orbital_altitude_median_km"],
+    #     s=45,
+    #     c="#F27C4E",
+    #     edgecolors="black",
+    #     linewidths=0.6,
+    #     alpha=0.9,
+    #     zorder=3,
+    #     label="Sunlit-contaminating satellites",
+    # )
 
-def plot_sunlit_satellite_minmax_tle_kde(summary_df, atmomofcont_df, figsize=(7, 5), plot_dir=plot_dir):
+    ax.set_xlabel("Inclination [deg]")
+    ax.set_ylabel("Orbital altitude [km]")
+    ax.set_ylim(300, 610)
+    ax.set_xlim(30, 110)
+    # ax.grid(True, alpha=0.18)
+    legend_handles = [
+        Line2D([0], [0], color=my_cmap_g(0.8), lw=3, label="Snapshot used in simulation"),
+        Line2D([0], [0], color=my_cmap_b(0.8), lw=2, label="Median TLE values"),
+        Line2D([0], [0], color=my_cmap_r(0.8), lw=2, linestyle="--", label="Mean TLE values"),
+    ]
+    ax.legend(handles=legend_handles, frameon=False, loc="lower right", fontsize=11)
+    plt.tight_layout()
+
+    plot_dir.mkdir(parents=True, exist_ok=True)
+    output_path = plot_dir / "sunlit_satellite_median_tle_altitude_inclination_kde.png"
+    plt.savefig(output_path, dpi=300, bbox_inches="tight")
+    plt.show()
+
+    print(f"Saved: {output_path}")
+    return ax
+
+
+def plot_sunlit_satellite_minmax_tle_kde(summary_df, atmomofcont_df, figsize=(7, 5), plot_dir=None):
         """Plot the distribution of median TLE inclination and orbital altitude."""
+        if plot_dir is None:
+            raise ValueError("Pass plot_dir explicitly")
+        plot_dir = Path(plot_dir)
+        plot_dir.mkdir(parents=True, exist_ok=True)
         required = {
             "satellite_name",
             "inclination_median_deg",
@@ -741,8 +851,186 @@ def plot_sunlit_satellite_minmax_tle_kde(summary_df, atmomofcont_df, figsize=(7,
         return ax
 
 
-    if "sunlit_satellite_tle_history_summary" not in globals():
-        raise NameError(
-            "sunlit_satellite_tle_history_summary is not defined. "
-            "Run the TLE-history collection cell first."
+def plot_contaminated_targets_mollweide(contaminated_targets_df, ax=None, figsize=(10, 6), plot_dir=None):
+    """
+    Plot contaminated targets on the sky in RA/Dec.
+    Marker shape encodes n_contaminated_visits:
+    1 -> circle
+    2 -> triangle
+    3 -> square
+    Marker color encodes the ratio:
+    n_nights_sunlit_contaminated / n_nights_total
+    with a continuous colormap and colorbar.
+    """
+    df = contaminated_targets_df.copy()
+    required = {"target_name", "ra", "dec", "n_contaminated_visits", "n_nights_total", "n_nights_sunlit_contaminated"}
+    missing = sorted(required - set(df.columns))
+    if missing:
+        raise KeyError(f"Missing required columns: {missing}")
+
+    df = df.dropna(subset=["ra", "dec"]).copy()
+
+    # Guard against zero total nights.
+    df["sunlit_fraction"] = (
+        pd.to_numeric(df["n_nights_sunlit_contaminated"], errors="coerce")
+        / pd.to_numeric(df["n_nights_total"], errors="coerce").replace(0, np.nan)
+    )
+    df["sunlit_fraction"] = df["sunlit_fraction"].clip(lower=0, upper=1)
+
+    marker_map = {
+        1: "o",
+        2: "^",
+        3: "s",
+    }
+
+    size_map = {
+        1: 50/2,
+        2: 80/2,
+        3: 110/2,
+    }
+
+
+    # RA in [0, 360) -> longitude in [-180, 180) for Mollweide
+    lon = np.radians(df["ra"] - 180.0)
+    lat = np.radians(df["dec"])
+
+    fig = plt.figure(figsize=figsize)
+    ax = fig.add_subplot(111, projection="mollweide")
+
+    # Optional: add a tiny jitter in display only
+    rng = np.random.default_rng(0)
+    lon += rng.normal(0, 0.01, len(df))
+    lat += rng.normal(0, 0.01, len(df))
+
+    sizes = df["n_contaminated_visits"].map({1: 40, 2: 70, 3: 100}).fillna(60)
+    markers = df["n_contaminated_visits"].map({1: "o", 2: "^", 3: "s"}).fillna("D")
+
+    for n in sorted(df.n_contaminated_visits.unique()):
+        sub = df[df["n_contaminated_visits"] == n]
+        if sub.empty:
+            continue
+        l = np.radians(sub["ra"] - 180.0)
+        b = np.radians(sub["dec"])
+        ax.scatter(
+            l, b,
+            s={1: 40, 2: 70, 3: 100}.get(int(n), 60),
+            marker={1: "o", 2: "^", 3: "s"}.get(int(n), "D"),
+            c=sub["sunlit_fraction"],
+            cmap="viridis",
+            vmin=0,
+            vmax=1,
+            alpha=0.8,
+            edgecolor="black",
+            linewidth=0.4,
         )
+
+    ax.set_title("Contaminated targets")
+    ax.grid(True, alpha=0.3)
+    cbar = fig.colorbar(ax.collections[0], ax=ax, pad=0.04)
+    cbar.set_label("Sunlit contaminated nights / total nights")
+    if plot_dir is not None:
+        plot_dir = Path(plot_dir)
+        plot_dir.mkdir(parents=True, exist_ok=True)
+        fig.savefig(plot_dir/"contaminated_targets_mollweide.png",dpi=300)
+    return ax
+
+import matplotlib.pyplot as plt
+
+
+def plot_satellite_median_tle_scatter(
+    sunlit_summary_df,
+    shadowed_summary_df,
+    non_contaminating_summary_df,
+    figsize=(8, 6),
+    plot_dir=None,
+    xlim=None,
+    ylim=None,
+    bbox=(0,1)
+):
+    """
+    Compare median orbital inclination and altitude distributions
+    of contaminating and non-contaminating satellites.
+    """
+
+    xcol = "inclination_median_deg"
+    ycol = "orbital_altitude_median_km"
+
+    def prepare_data(df):
+        df = df.reindex(columns=["satellite_name", xcol, ycol]).copy()
+
+        df[xcol] = pd.to_numeric(df[xcol], errors="coerce")
+        df[ycol] = pd.to_numeric(df[ycol], errors="coerce")
+
+        return df.loc[
+            np.isfinite(df[xcol]) & np.isfinite(df[ycol])
+        ]
+
+    sunlit = prepare_data(sunlit_summary_df)
+    shadowed = prepare_data(shadowed_summary_df)
+    non_contaminating = prepare_data(non_contaminating_summary_df)
+
+    fig, ax = plt.subplots(figsize=figsize)
+
+    # Background population
+    ax.scatter(
+        non_contaminating[xcol],
+        non_contaminating[ycol],
+        color="gray",
+        s=100,
+        alpha=0.20,
+        linewidths=0,
+        rasterized=True,
+        label=f"Non-contaminating (N={len(non_contaminating)})",
+        zorder=1,
+    )
+
+    # Sunlit contaminating satellites
+    ax.scatter(
+        sunlit[xcol],
+        sunlit[ycol],
+        facecolors="none",
+        edgecolors="purple",
+        s=50,
+        linewidths=1.5,
+        alpha=0.8,
+        label=f"Sunlit (N={len(sunlit)})",
+        zorder=2,
+    )
+
+    # Shadowed contaminating satellites
+    ax.scatter(
+        shadowed[xcol],
+        shadowed[ycol],
+        facecolors="orange",
+        edgecolors="none",
+        s=20,
+        linewidths=1.2,
+        alpha=0.3,
+        label=f"Shadowed (N={len(shadowed)})",
+        zorder=3,
+    )
+
+    ax.set_xlabel("Inclination [deg]")
+    ax.set_ylabel("Orbital altitude [km]")
+
+    if xlim is not None:
+        ax.set_xlim(xlim)
+
+    if ylim is not None:
+        ax.set_ylim(ylim)
+
+    ax.grid(alpha=0.15)
+    ax.legend(bbox_to_anchor=bbox  ,loc="lower left", markerscale=1.5)
+
+    fig.tight_layout()
+
+    if plot_dir is not None:
+        plot_dir.mkdir(parents=True, exist_ok=True)
+
+        fig.savefig(
+            plot_dir / "satellite_median_tle_scatter.png",
+            dpi=300,
+            bbox_inches="tight",
+        )
+
+    return fig, ax
