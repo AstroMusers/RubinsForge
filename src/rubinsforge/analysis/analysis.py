@@ -1,3 +1,31 @@
+"""Scientific summaries and FITS loaders for RubinsForge analysis."""
+from pathlib import Path
+import warnings
+import numpy as np
+import pandas as pd
+from astropy.io import fits
+from astropy.table import Table
+from .utils import (
+    hdu_to_dataframe, decode_object_columns, normalize_ids, parse_tle_elements,
+    normalize_time_column, as_bool, utc_from_mjd, chile_local_night_date, normalize_satellite_names, tle_snapshot_mjd
+)
+
+EXTENSIONS = {"VISIT_INFO":"visits", "SATELLITE_DATA":"satellites",
+              "CONTAMINATED_TARGETS":"contaminations", "SEPARATIONS":"separations"}
+HEADER_KEYS = ["DATASRC","INPSCALE","TIMESYS","RUNID","THRSHLD","DTIME","EARTHSH","EALBEDO"]
+ALIASES = {"contamianted_separation_arcsec":"contaminated_separation_arcsec",
+           "tle_snapshot_offset_hours":"tle_snapshot_offset_h",
+           "tle_age_event_hours":"tle_age_event_h"}
+MIN_SCHEMA = {
+    "visits":["visit_id","exp_start","exp_end","filter","tle_snapshot","tle_snapshot_mjd","tle_snapshot_offset_h"],
+    "satellites":["visit_id","satellite_name","time","ab_magnitude","intensity"],
+    "contaminations":["visit_id","target_name","target_id","time","event_time","target_alt","target_az",
+                      "contaminating_satellite","sunlit","earthshine","ab_magnitude","intensity",
+                      "t_closest","contaminated_separation_arcsec","tle_age_event_h","tle_quality"],
+    "separations":["visit_id","separation_arcsec"]
+}
+TIME_COLS = ["time","event_time","exp_start","exp_end"]
+
 def load_simulation_outputs(
     sim_dir,
     pattern="*.fits",
@@ -7,7 +35,7 @@ def load_simulation_outputs(
     allow_multiple_run_ids=True,
 ):
 
-    files = sorted(Path(sim_dir).glob(pattern))
+    files = sorted(Path(sim_dir).rglob(pattern))
 
     if not files: 
         raise FileNotFoundError(f"No simulation FITS files in {sim_dir}")
@@ -64,13 +92,15 @@ def load_simulation_outputs(
             file_rows.append(row)
     manifest=pd.DataFrame(file_rows)
 
-    for col, expected in {"datasrc":"opsim","inpscale":"utc","timesys":"utc"}.items():
+    for col, expected in {"datasrc":str(expected_source).strip().lower(),
+                          "inpscale":str(expected_time_scale).strip().lower(),
+                          "timesys":"utc"}.items():
 
         v=manifest[col].astype("string").str.strip().str.lower()
         
-        if (v.notna() & v.ne(expected)).any() or (v.isna().any() and not ALLOW_LEGACY_HEADERS):
+        if (v.notna() & v.ne(expected)).any() or (v.isna().any() and not allow_legacy_headers):
 
-            raise ValueError(f"Expected {col}={expected}; found {v.unique()}. Check files; do not mix DP2.") 
+            raise ValueError(f"Expected {col}={expected}; found {v.unique()}. Check files; do not mix data sources.") 
         
     for col in ["thrshld","dtime","earthsh","ealbedo"]:
 
@@ -82,7 +112,7 @@ def load_simulation_outputs(
 
             warnings.warn(f"Missing {col} in some primary headers")
 
-    if manifest.runid.dropna().nunique()>1 and not ALLOW_MULTIPLE_RUN_IDS:
+    if manifest.runid.dropna().nunique()>1 and not allow_multiple_run_ids:
 
         raise ValueError("Multiple RUNIDs; narrow SIM_PATTERN")
     
@@ -132,7 +162,7 @@ def load_simulation_outputs(
     
     if v.visit_id.duplicated().any():
 
-        display(v.loc[v.visit_id.duplicated(False),["visit_id","source_file","run_id"]].head(30))
+        print(v.loc[v.visit_id.duplicated(False),["visit_id","source_file","run_id"]].head(30).to_string(index=False))
         raise ValueError("Repeated visit IDs; select non-overlapping outputs rather than double-counting")
     
     for key in ["satellites","contaminations","separations"]:
@@ -148,7 +178,7 @@ def load_simulation_outputs(
 
     return result
 
-def load_opsim_targets(path=exposures_dir, pattern="*_extended.fits"):
+def load_opsim_targets(path, pattern="*_extended.fits"):
 
     path=Path(path)
     files=[path] if path.is_file() else sorted(path.glob(pattern))
@@ -283,9 +313,9 @@ def load_castles_targets(castles_csv, castles_root):
 
         return df
 
-def find_target_twilight_exposures(target_id, processed_only=False):
-
-    d=processed_targets_df if processed_only else opsim_targets_df
+def find_target_twilight_exposures(target_id, targets_df):
+    """Return the history from the explicitly supplied scheduled or processed table."""
+    d=targets_df
 
     return d[d.target_id.eq(str(target_id).strip())].sort_values("mjd").copy()
 
@@ -299,7 +329,7 @@ def enrich_contaminations(contamination_df,visits_df,opsim_targets_df):
     n=int(d.schedule_match.ne("both").sum())
 
     if n:
-        display(d.loc[d.schedule_match.ne("both"),keys].head(20))
+        print(d.loc[d.schedule_match.ne("both"),keys].head(20).to_string(index=False))
         raise ValueError(f"{n} events have no exact visit-target association")
     
     keep=["visit_id"]+[c for c in visits_df if c not in d and c not in ["source_file","source_path","hdu_index","run_id","exposure_id"]]
@@ -314,16 +344,16 @@ def enrich_contaminations(contamination_df,visits_df,opsim_targets_df):
     d["has_brightness"]=np.isfinite(d.ab_magnitude)
     d["illumination"]=np.select([d.sunlit.eq(True).fillna(False).to_numpy(bool),
                                   d.sunlit.eq(False).fillna(False).to_numpy(bool)],["sunlit","shadowed"],default="unknown")
-    d["brightness_state"]=np.select([d.has_brightness & d.sunlit.eq(True).fillna(False),
-        d.has_brightness & d.sunlit.eq(False).fillna(False) & d.earthshine.eq(True).fillna(False),
-        d.has_brightness],["sunlit modeled","earthshine-only modeled","finite other/unknown"],default="not available")
+    d["brightness_state"]=np.select([(d.has_brightness & d.sunlit.eq(True).fillna(False)).to_numpy(dtype=bool),
+        (d.has_brightness & d.sunlit.eq(False).fillna(False) & d.earthshine.eq(True).fillna(False)).to_numpy(dtype=bool),
+        d.has_brightness.to_numpy(dtype=bool)],["sunlit modeled","earthshine-only modeled","finite other/unknown"],default="not available")
     
     return d
 
 
 def find_possible_duplicate_events(
     df,
-    tolerance_s=DUPLICATE_TIME_TOLERANCE_S,
+    tolerance_s=0.25,
 ):
     required = {"visit_id", "target_id", "contaminating_satellite", "event_time"}
     if df.empty or not required.issubset(df.columns):
@@ -347,6 +377,16 @@ def find_possible_duplicate_events(
             inclusive="both",
         )
     ]
+
+def count_group(d):
+    return d.groupby("target_id").agg(n_visits=("visit_id","nunique"),n_nights=("night_date","nunique"))
+
+def history_arrays(d,prefix):
+    d=d.sort_values(["target_id","mjd","visit_id"],kind="stable")
+    return d.groupby("target_id").agg(**{
+        f"{prefix}visit_ids_per_target":("visit_id",list),
+        f"{prefix}mjds_per_target":("mjd",list),
+        f"{prefix}filter_per_target":("filter",list)})
 
 def build_target_stats(scheduled,processed,events):
 
@@ -500,3 +540,103 @@ def brightness_summary(df):
         })
 
     return pd.DataFrame(rows)
+
+
+def build_satellite_tle_history(satellite_names, tle_snapshot_dir):
+    """
+    Extract the complete available TLE history of selected satellites.
+
+    Returns
+    -------
+    pd.DataFrame
+        One row per satellite per TLE snapshot.
+    """
+    
+    satellite_names = set(
+        normalize_satellite_names(pd.Series(list(satellite_names)))
+    )
+
+    columns = [
+        "satellite_name",
+        "snapshot_file",
+        "snapshot_mjd",
+        "tle_epoch_mjd",
+        "tle_quality",
+        "inclination_deg",
+        "orbital_altitude_km",
+    ]
+
+    all_tle_history_rows = []
+
+    for snapshot_path in sorted(tle_snapshot_dir.glob("*.parquet")):
+
+        snapshot_mjd = tle_snapshot_mjd(snapshot_path)
+        tle_df = pd.read_parquet(snapshot_path)
+
+        required = {"satellite_name", "tle_line1", "tle_line2"}
+
+        if not required.issubset(tle_df.columns):
+            continue
+
+        tle_df["satellite_name"] = (
+            tle_df["satellite_name"]
+            .astype("string")
+            .str.strip()
+            .str.upper()
+        )
+
+        matched_tle = (
+            tle_df.loc[
+                tle_df["satellite_name"].isin(satellite_names)
+            ]
+            .drop_duplicates(subset="satellite_name")
+        )
+
+        for row in matched_tle.itertuples(index=False):
+
+            inclination_deg, orbital_altitude_km = parse_tle_elements(
+                row.tle_line1,
+                row.tle_line2,
+            )
+
+            all_tle_history_rows.append({
+                "satellite_name": row.satellite_name,
+                "snapshot_file": snapshot_path.name,
+                "snapshot_mjd": snapshot_mjd,
+                "tle_epoch_mjd": getattr(row, "tle_epoch_mjd", np.nan),
+                "tle_quality": getattr(row, "tle_quality", None),
+                "inclination_deg": inclination_deg,
+                "orbital_altitude_km": orbital_altitude_km,
+            })
+
+    return pd.DataFrame(all_tle_history_rows, columns=columns)
+
+def summarize_satellite_tle_history(tle_history_df):
+
+    return (
+        tle_history_df
+        .dropna(
+            subset=["inclination_deg", "orbital_altitude_km"],
+            how="all",
+        )
+        .groupby("satellite_name", as_index=False)
+        .agg(
+            n_tle_snapshots=("snapshot_file", "nunique"),
+            n_tle_records=("snapshot_file", "size"),
+
+            inclination_mean_deg=("inclination_deg", "mean"),
+            inclination_median_deg=("inclination_deg", "median"),
+            inclination_min_deg=("inclination_deg", "min"),
+            inclination_max_deg=("inclination_deg", "max"),
+
+            orbital_altitude_mean_km=("orbital_altitude_km", "mean"),
+            orbital_altitude_median_km=("orbital_altitude_km", "median"),
+            orbital_altitude_min_km=("orbital_altitude_km", "min"),
+            orbital_altitude_max_km=("orbital_altitude_km", "max"),
+
+            first_snapshot_mjd=("snapshot_mjd", "min"),
+            last_snapshot_mjd=("snapshot_mjd", "max"),
+        )
+        .sort_values("n_tle_records", ascending=False)
+        .reset_index(drop=True)
+    )
