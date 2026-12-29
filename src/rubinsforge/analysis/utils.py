@@ -1,3 +1,16 @@
+"""Reusable FITS, time, TLE and catalog utilities for RubinsForge analysis."""
+import re
+import numpy as np
+import pandas as pd
+from astropy.table import Table
+from astropy.time import Time
+from astropy.coordinates import SkyCoord
+from astropy import units as u
+
+LOCAL_ZONE = "America/Santiago"
+EARTH_EQUATORIAL_RADIUS_KM = 6378.137
+EARTH_MU_KM3_S2 = 398600.4418
+
 def snake_case(name):
     """Convert FITS column names to stable lowercase snake_case."""
     name = str(name).strip()
@@ -153,8 +166,8 @@ def utc_from_mjd(s):
     # Offset from the MJD epoch, not Unix day zero.
     return pd.to_datetime(x-40587,unit="D",origin="unix",utc=True,errors="coerce")
 
-def chile_local_night_date(s):
-    local=pd.to_datetime(s,utc=True,errors="coerce").dt.tz_convert(LOCAL_ZONE).dt.tz_localize(None)
+def chile_local_night_date(s, local_zone=LOCAL_ZONE):
+    local=pd.to_datetime(s,utc=True,errors="coerce").dt.tz_convert(local_zone).dt.tz_localize(None)
     return (local-pd.Timedelta(hours=12)).dt.normalize()
 
 def parse_step_seconds(value):
@@ -236,4 +249,91 @@ def coordinate_match(left_df,right_df,left_ra,left_dec,right_ra,right_dec,right_
 
     return out
 
+def angular_difference(a, b):
+    return (a - b + 180) % 360 - 180
 
+from pathlib import Path
+from astropy.io import fits
+
+
+def update_twilight_visit_files(
+    exposures_dir,
+    full_visit_stats_df,
+    output_dir,
+    pattern="*_extended.fits",
+):
+    exposures_dir = Path(exposures_dir)
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    stats = full_visit_stats_df.set_index("target_id")
+
+    columns = [
+        "n_all_visits",
+        "n_all_exposures",
+        "n_all_nights",
+    ]
+
+    files = sorted(exposures_dir.glob(pattern))
+
+    if not files:
+        raise FileNotFoundError(exposures_dir)
+
+    for file in files:
+
+        with fits.open(file, memmap=False) as hdul:
+
+            hdu = hdul[1]
+
+            target_ids = pd.Series(
+                hdu.data["target_id"]
+            ).map(
+                lambda x: x.decode().strip()
+                if isinstance(x, bytes)
+                else str(x).strip()
+            )
+
+            matched = stats.reindex(target_ids)
+
+            if matched[columns].isna().any().any():
+                raise ValueError(
+                    f"Unmatched target IDs in {file.name}"
+                )
+
+            existing = {
+                name.lower() for name in hdu.columns.names
+            }
+
+            if existing.intersection(columns):
+                raise ValueError(
+                    f"{file.name} already contains statistics columns"
+                )
+
+            new_columns = fits.ColDefs([
+                fits.Column(
+                    name=col,
+                    format="K",
+                    array=matched[col].to_numpy(
+                        dtype=np.int64
+                    ),
+                )
+                for col in columns
+            ])
+
+            hdul[1] = fits.BinTableHDU.from_columns(
+                hdu.columns + new_columns,
+                header=hdu.header.copy(),
+                name=hdu.name,
+            )
+
+            hdul.writeto(
+                output_dir / file.name,
+                overwrite=False,
+            )
+
+        print(f"Updated: {file.name}")
+
+def normalize_satellite_names(names):
+    names = names.astype("string").str.strip().str.upper()
+    
+    return names.dropna().loc[lambda s: ~s.isin(["", "NAN", "NONE"])]
