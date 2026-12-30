@@ -249,3 +249,7 @@ cython_debug/
 Skyfield/
 LenSim/
 OpSim/
+
+# Python scripts and notebooks in the repository root only
+/*.py
+/*.ipynb
