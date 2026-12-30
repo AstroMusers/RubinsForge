@@ -194,6 +194,8 @@ Lumos-Sat/
 *.fits
 *.npz
 *.parquet
+*.json
+*.sql
 output.csv
 
 # Simulation outputs and input files (comment out if you want to track them)
@@ -240,6 +242,10 @@ cython_debug/
 *.png
 *.jpg
 *.jpeg
+*.gif
 
-# Outdated Skyfield simulation scripts
-Skyfield/scripts/skyfield_sim_new*.py
+
+# Module specific directories
+Skyfield/
+LenSim/
+OpSim/

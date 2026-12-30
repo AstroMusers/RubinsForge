@@ -1,1 +1,0 @@
-# Skyfield package
