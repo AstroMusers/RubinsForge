@@ -40,3 +40,6 @@ data/
 output/
 results/
 cache/
+
+# Outdated scripts
+scripts/skyfield_sim_new*.py
