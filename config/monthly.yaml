@@ -1,0 +1,22 @@
+# Install under Skyfield/config/monthly.yaml.
+root: /data/a.saricaoglu/repo/RubinsForge
+# Adjust ephemeris to the location of your existing de421.bsp.
+ephemeris: Skyfield/scripts/de421.bsp
+tle_dir: /data/a.saricaoglu/repo/satchecker/tle_snapshots_reconstructed
+output_dir: Skyfield/files/simulations
+sources:
+  opsim:
+    visits_dir: Skyfield/files/twilight_visits_extended/opsim
+  dp2:
+    visits_dir: Skyfield/files/twilight_visits_extended/dp2
+observatory:
+  latitude_deg: -30.244633
+  longitude_deg: -70.749417
+  elevation_m: 2647
+simulation:
+  threshold_arcsec: 67.5
+  step_seconds: 1.0
+  altitude_degrees: 15.0
+  max_tle_age_hours: 168.0
+  include_earthshine: true
+  exposure_plot: false
