@@ -251,6 +251,7 @@ cython_debug/
 Skyfield/
 LenSim/
 OpSim/
+lsstsw/
 
 # Python scripts and notebooks in the repository root only
 /*.py
