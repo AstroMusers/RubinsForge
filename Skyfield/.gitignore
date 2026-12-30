@@ -42,4 +42,4 @@ results/
 cache/
 
 # Outdated scripts
-scripts/skyfield_sim_new*.py
+scripts/skyfield_sim_*.py
