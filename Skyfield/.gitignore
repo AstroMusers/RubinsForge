@@ -43,3 +43,4 @@ cache/
 
 # Outdated scripts
 scripts/skyfield_sim_*.py
+scripts/skyfield_sim_*.ipynb
