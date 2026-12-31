@@ -207,6 +207,7 @@ config.ini
 secrets.yaml
 .env.local
 .env.production
+config/*.local.yaml
 
 # Backup files
 *~
@@ -257,3 +258,8 @@ lsstsw/
 # Python scripts and notebooks in the repository root only
 /*.py
 /*.ipynb
+
+# Small scientific validation and example datasets
+!/examples/validation/**/*.fits
+!/examples/validation/**/run_config_*.json
+!/examples/validation/reports/**/*.csv
