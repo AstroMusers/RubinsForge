@@ -1,0 +1,21 @@
+root: /data/a.saricaoglu/repo/RubinsForge
+ephemeris: /data/a.saricaoglu/repo/RubinsForge/Skyfield/scripts/de421.bsp
+tle_dir: /data/a.saricaoglu/repo/satchecker/tle_snapshots_reconstructed
+output_dir: /data/a.saricaoglu/repo/RubinsForge-validation-nov2025/after_merge
+sources:
+  opsim:
+    visits_dir: /data/a.saricaoglu/repo/RubinsForge-validation-nov2025/inputs/opsim
+  dp2:
+    visits_dir: /data/a.saricaoglu/repo/RubinsForge-validation-nov2025/inputs/dp2
+observatory:
+  latitude_deg: -30.244633
+  longitude_deg: -70.749417
+  elevation_m: 2647
+simulation:
+  threshold_arcsec: 67.5
+  step_seconds: 1.0
+  altitude_degrees: 15.0
+  max_tle_age_hours: 168.0
+  include_earthshine: true
+  exposure_plot: false
+  log_level: INFO

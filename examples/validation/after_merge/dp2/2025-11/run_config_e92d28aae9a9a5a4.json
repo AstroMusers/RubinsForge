@@ -1,0 +1,60 @@
+{
+  "config": {
+    "ephemeris": "/data/a.saricaoglu/repo/RubinsForge/Skyfield/scripts/de421.bsp",
+    "observatory": {
+      "elevation_m": 2647,
+      "latitude_deg": -30.244633,
+      "longitude_deg": -70.749417
+    },
+    "output_dir": "/data/a.saricaoglu/repo/RubinsForge-validation-nov2025/after_merge",
+    "root": "/data/a.saricaoglu/repo/RubinsForge",
+    "simulation": {
+      "altitude_degrees": 15.0,
+      "exposure_plot": false,
+      "include_earthshine": true,
+      "log_level": "INFO",
+      "max_tle_age_hours": 168.0,
+      "step_seconds": 1.0,
+      "threshold_arcsec": 67.5
+    },
+    "sources": {
+      "dp2": {
+        "visits_dir": "/data/a.saricaoglu/repo/RubinsForge-validation-nov2025/inputs/dp2"
+      },
+      "opsim": {
+        "visits_dir": "/data/a.saricaoglu/repo/RubinsForge-validation-nov2025/inputs/opsim"
+      }
+    },
+    "tle_dir": "/data/a.saricaoglu/repo/satchecker/tle_snapshots_reconstructed"
+  },
+  "ephemeris_sha256": "a20a7139da04cbc462454634918e9a9ca69127044e2cc9d4f9c16e238d2deedc",
+  "month": "2025-11",
+  "run_hash": "e92d28aae9a9a5a4385551fe973e6dc7cee87741442fc2c477e1be3fe4710b1c",
+  "runner_sha256": "3a62f035b35619476c8a324de0756ef8c39b09440ef976a75d2de58ecfd388b9",
+  "source": "DP2",
+  "src_sha256": {
+    "src/rubinsforge/__init__.py": "b7c602fbf06e341f74bf6888cadd83ebe7bcc255c2be9345d7c1b4368457b03f",
+    "src/rubinsforge/analysis/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "src/rubinsforge/analysis/analysis.py": "fb3d3d27b1c5e7ce8d2a08d59a37e263a0baa64d3f6748c8f84f1f79eec694ba",
+    "src/rubinsforge/analysis/plotting.py": "9aa6b17be5f410a7c7cb78d3fcc08fdc74695f49b6e2a141aed7d0783b13abc1",
+    "src/rubinsforge/analysis/utils.py": "a1c9dcf1731fe0fd42a5a117dc1db3726a8b9fec74ac2807411f30be402190b6",
+    "src/rubinsforge/satellites/__init__.py": "6a8cc48a64dc2d8781adf191412daa813933e1ee37c0f48491ae4f327e461b25",
+    "src/rubinsforge/satellites/satellite_photometry.py": "7eac3f3ba93f4767680f8438cc447b0f54e1d02daded8b10a528e775a9f4b403",
+    "src/rubinsforge/satellites/starlink_models.py": "2eb9824ef56cc513d21f338297afb2028c5111220cc19c1a9a4b4b7184db066b",
+    "src/rubinsforge/satellites/starlink_sat.py": "f93514e0d6347367b06e11093ecb70c0551c0bff0f1cf041a1151036973df515",
+    "src/rubinsforge/tracking/__init__.py": "314af080e0c465fe8e0c291a9c4769e3853e1e6b06108d6d2e27b5172e61e601",
+    "src/rubinsforge/tracking/exposure_tracker.py": "85df554b52a41611935f93096c8e9c20f5138002a2f5a5d77cd9adf5e715c5ac",
+    "src/rubinsforge/tracking/satellite_tracker.py": "1791e500f256b9b641385c381f009a0e1c215b0d274e9567c047ddfa3212a2f1",
+    "src/rubinsforge/tracking/target_tracker.py": "e13cd611a62bbd7fe89e02411bbff6d7942888dd4bb87f4823b1949a8db329c8",
+    "src/rubinsforge/tracking/trail_recording.py": "7555417ddf38b92b4bdefcd81f08c66227203229a206b9fc4fe73b151fa2dcef",
+    "src/rubinsforge/utils/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "src/rubinsforge/utils/calculations.py": "84d5683054ab3c0e38cfae4d28b985c2b19c2a686c75f50fa0768b0fca8e36a6",
+    "src/rubinsforge/utils/logging_stream.py": "2450676931e29949921bc4ded9a15ceac9f056a4709e665c54db0ca166bf7b8e",
+    "src/rubinsforge/utils/plots.py": "dfc044c4659674f880670ec82fb1a7c615565def3a1fa0343fbcda1d57545249",
+    "src/rubinsforge/utils/ra_formatting.py": "3a0424eed7ef16476f3af8988d2ea90b6cfd2b6ee6381259429aef5ea616c428",
+    "src/rubinsforge/utils/utils.py": "8a782c079292c664d02c0e8fc2d91baae4b184ffd49d93475830fe7b64c0159e"
+  },
+  "visit_time_scale": "tai",
+  "visits_file": "/data/a.saricaoglu/repo/RubinsForge-validation-nov2025/inputs/dp2/twilight_visits_november2025_extended.fits",
+  "visits_sha256": "5c7ab35d4dab696801daf9bb38ce090d9c71073324f27fcb129795076f03422e"
+}
