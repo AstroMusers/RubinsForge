@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 from astropy.io import fits
 from astropy.table import Table
+from astropy.time import Time
 from .utils import (
     hdu_to_dataframe, decode_object_columns, normalize_ids, parse_tle_elements,
     normalize_time_column, as_bool, utc_from_mjd, chile_local_night_date, normalize_satellite_names, tle_snapshot_mjd
@@ -178,7 +179,12 @@ def load_simulation_outputs(
 
     return result
 
-def load_opsim_targets(path, pattern="*_extended.fits"):
+def load_opsim_targets(
+    path,
+    pattern="*_extended.fits",
+    *,
+    expected_source="OpSim",
+):
 
     path=Path(path)
     files=[path] if path.is_file() else sorted(path.glob(pattern))
@@ -189,14 +195,31 @@ def load_opsim_targets(path, pattern="*_extended.fits"):
     parts=[]
 
     for f in files:
-        with fits.open(f,memmap=True) as h:
+        with fits.open(f, memmap=True) as h:
 
-            src=str(h[0].header.get("DATASRC","OpSim")).strip().lower()
-            scale=str(h[0].header.get("INPSCALE","UTC")).strip().lower()
+            visit_hdu = h["Twilight_Visits"]
 
-            if src!="opsim" or scale!="utc":
-                raise ValueError(f"Not OpSim UTC: {f}")
-            d=hdu_to_dataframe(h[1])
+            src = str(
+                visit_hdu.header["DATASRC"]
+            ).strip().lower()
+
+            scale = str(
+                visit_hdu.header["MJDSCALE"]
+            ).strip().lower()
+
+            expected = expected_source.lower()
+
+            expected_scale = {
+                "opsim": "utc",
+                "dp2": "tai",
+            }[expected]
+
+            if src != expected or scale != expected_scale:
+                raise ValueError(
+                    f"Unexpected source or time scale: {src}, {scale}"
+                )
+
+            d = hdu_to_dataframe(visit_hdu)
 
         d=d.rename(columns={a:b for a,b in {"observation_id":"visit_id","observation_start_mjd":"mjd","band":"filter"}.items() if a in d and b not in d})
 
@@ -247,7 +270,16 @@ def load_opsim_targets(path, pattern="*_extended.fits"):
     if d.groupby("visit_id")[["mjd","filter"]].nunique(dropna=False).gt(1).any().any():
         raise ValueError("Conflicting time/filter within a visit")
 
-    d["exp_start_utc"]=utc_from_mjd(d.mjd)
+    from astropy.time import Time
+
+    d["exp_start_utc"] = pd.to_datetime(
+        Time(
+            d["mjd"].to_numpy(),
+            format="mjd",
+            scale=expected_scale,
+        ).utc.to_datetime(),
+        utc=True,
+    )
     d["night_date"]=chile_local_night_date(d.exp_start_utc)
 
     return d.reset_index(drop=True)
