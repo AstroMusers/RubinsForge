@@ -98,6 +98,7 @@ Files/
 logs/
 temp/
 tmp/
+catalogs/*
 
 # LSST Science Pipelines
 lsstsw/stack/
@@ -192,7 +193,14 @@ Lumos-Sat/
 # Large output files
 *.csv
 *.fits
+*.npz
+*.parquet
+*.json
+*.sql
 output.csv
+
+# Simulation outputs and input files (comment out if you want to track them)
+Skyfield/files/
 
 # Configuration files with sensitive data
 config.ini
@@ -230,3 +238,22 @@ dmypy.json
 
 # Cython debug symbols
 cython_debug/
+
+# images
+*.png
+*.jpg
+*.jpeg
+*.gif
+/*.jpeg
+/*.gif
+
+
+# Module specific directories
+Skyfield/
+LenSim/
+OpSim/
+lsstsw/
+
+# Python scripts and notebooks in the repository root only
+/*.py
+/*.ipynb
