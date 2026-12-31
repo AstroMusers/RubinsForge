@@ -1,14 +1,14 @@
-# Install under Skyfield/config/monthly.yaml.
+# Install under config/monthly.yaml.
 root: /data/a.saricaoglu/repo/RubinsForge
 # Adjust ephemeris to the location of your existing de421.bsp.
-ephemeris: Skyfield/scripts/de421.bsp
+ephemeris: de421.bsp
 tle_dir: /data/a.saricaoglu/repo/satchecker/tle_snapshots_reconstructed
-output_dir: Skyfield/files/simulations
+output_dir: data/simulations
 sources:
   opsim:
-    visits_dir: Skyfield/files/twilight_visits_extended/opsim
+    visits_dir: data/twilight_visits/opsim
   dp2:
-    visits_dir: Skyfield/files/twilight_visits_extended/dp2
+    visits_dir: data/twilight_visits/dp2
 observatory:
   latitude_deg: -30.244633
   longitude_deg: -70.749417
