@@ -263,3 +263,4 @@ lsstsw/
 !/examples/validation/**/*.fits
 !/examples/validation/**/run_config_*.json
 !/examples/validation/reports/**/*.csv
+.monthly.lock
