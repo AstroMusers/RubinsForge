@@ -42,9 +42,9 @@ RubinsForge/
 │   ├── generate_target_list.ipynb
 │   ├── generate_twilight_windows.ipynb
 │   ├── generate_twilight_visits.ipynb
-│   ├── DP2_result_analysis.ipynb
-│   ├── OpSim_result_analysis.ipynb
-│   └── merge_validation.ipynb
+│   ├── DP2_analysis.ipynb
+│   ├── OpSim_analysis.ipynb
+|
 ├── scripts/
 │   ├── run_monthly_simulation.py
 │   └── run_simulations.py
@@ -54,6 +54,9 @@ RubinsForge/
 │       ├── satellites/
 │       ├── tracking/
 │       └── utils/
+├── examples/
+│   ├── validation/
+│   └── merge_validation.ipynb
 ├── tests/
 ├── tutorials/
 ├── pyproject.toml
